@@ -12,6 +12,9 @@ RecordPageBuild(gui) {
         [Tab2_Btn1,505,502,171,32], [Tab2_Btn2,393,502,100,32]]
         row[1].Move(row[2],row[3],row[4],row[5])
     Tab2_Info1.Text := "Separate tower names with commas. Use G before a golden tower name."
+    ; Match the "Recording options" heading next to it.
+    AppearanceFont(Tab2_Lbl3, "s10 Norm c3A86FF", "Segoe UI")
+    Tab2_Lbl3.Text := "Modifiers"
     AppearanceFont(gui, "s10 Norm c3A86FF", "Segoe UI")
     RecordControls.Push(AppearanceAdd(gui, "Text", "x24 y94 w310 h22 Hidden BackgroundTrans", "Strategy Setup"))
     RecordControls.Push(AppearanceAdd(gui, "Text", "x373 y231 w303 h22 Hidden BackgroundTrans", "Recording options"))
