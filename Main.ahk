@@ -1908,6 +1908,11 @@ UpdateStratRotationControls(saveSettings) {
     } else {
         AutoEquipCtrl.Move(168, rowY)
     }
+
+    ; The dark-themed Edit/DDL frames leave ghost borders at their old spot after a hide + move,
+    ; so repaint the window (the same redraw a tab switch does).
+    if (saveSettings && IsSet(MainGui) && DllCall("IsWindowVisible", "Ptr", MainGui.Hwnd))
+        FarmRedraw()
 }
 
 StrategyFrameResize(y, h) {
