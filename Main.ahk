@@ -1781,7 +1781,7 @@ DiscordLink(ctrl, *) {
     Run("https://discord.gg/DQnc2JDJtr")
 }
 githubLink(ctrl, *) {
-    Run("https://github.com/DarksenDev/tds-macro")
+    Run("https://github.com/UltimateMacro/Ultimate-Macro-New-Era")
 }
 YouTubeLink(ctrl, *) {
     Run("https://www.youtube.com/@darksenn")
