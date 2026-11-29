@@ -229,7 +229,7 @@ Thank you as well to everyone who shares strategies, reports bugs, tests new bui
 ## Source, license, and community
 
 - **Current project code:** [Ultimate Macro: New Era on GitHub](https://github.com/UltimateMacro/Ultimate-Macro-New-Era).
-- **Current source-available license:** [LICENSE-1.4.txt](../LICENSE-txt). It applies only to the code it covers.
+- **Current source-available license:** [LICENSE](../LICENSE). It applies only to the code it covers.
 - **Earlier code and third-party components:** Their existing notices and license terms still apply. This release does not change those terms.
 - **Releases and changes:** [GitHub releases](https://github.com/UltimateMacro/Ultimate-Macro-New-Era/releases).
 - **Guides:** [Ultimate Macro Wiki](https://ultmacro.xyz/wiki/).
