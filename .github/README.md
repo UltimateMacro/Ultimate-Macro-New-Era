@@ -163,7 +163,7 @@ Ultimate Macro exists because people created the original project, maintained it
 
 ### Original creator
 
-[Darksen](https://github.com/DarksenDev/tds-macro) created the original Ultimate Macro project. The New Era is a community-maintained continuation of that work. The download total shown above includes releases from both repositories.
+[Darksen](https://discord.com/users/1091284301359890463) created the original Ultimate Macro project. The New Era is a community-maintained continuation of that work. The download total shown above includes releases from both repositories.
 
 - [Original project](https://github.com/DarksenDev/tds-macro)
 - [Support Darksen](https://www.donationalerts.com/r/darksen1)
