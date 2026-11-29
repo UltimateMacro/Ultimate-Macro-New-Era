@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/UltimateMacro/Ultimate-Macro-New-Era/actions/workflows/ci.yml"><img src="https://github.com/UltimateMacro/Ultimate-Macro-New-Era/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://github.com/UltimateMacro/Ultimate-Macro-New-Era/releases"><img src="https://img.shields.io/github/v/release/UltimateMacro/Ultimate-Macro-New-Era?include_prereleases&label=release&color=orange" alt="Latest release"></a>
-  <a href="../LICENSE-1.4.txt"><img src="https://img.shields.io/badge/source-available-orange" alt="Source available"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/source-available-orange" alt="Source available"></a>
   <a href="https://discord.gg/ultmacro"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2Fultmacro%3Fwith_counts%3Dtrue&query=%24.approximate_presence_count&label=chat&suffix=%20online&color=brightgreen" alt="Discord members online"></a>
 </p>
 
@@ -21,8 +21,7 @@
 </p>
 
 <p align="center">
-  <strong>Version 1.4.2</strong> &nbsp;·&nbsp;
-  <strong><a href="../LICENSE-1.4.txt">Source available</a></strong> &nbsp;·&nbsp;
+  <strong><a href="../LICENSE">Source available</a></strong> &nbsp;·&nbsp;
   <strong><a href="https://github.com/UltimateMacro/Ultimate-Macro-New-Era/releases">Official releases</a></strong> &nbsp;·&nbsp;
   <strong><a href="#credits">Community-made</a></strong>
 </p>
@@ -125,7 +124,7 @@ We want people to be able to understand what the app does and decide for themsel
 
 Ultimate Macro runs on your Windows computer. It uses mouse and keyboard input to control the game, and it reads the visible game screen to recognize menus, tower states, and match results. It does not inject code into Roblox.
 
-The source code is available for inspection. The project also contains earlier code and third-party components with their own existing license terms. See [the current source-available license](../LICENSE-1.4.txt) and [the repository license files](https://github.com/UltimateMacro/Ultimate-Macro-New-Era).
+The source code is available for inspection. The project also contains earlier code and third-party components with their own existing license terms. See [the current source-available license](../LICENSE) and [the repository license files](https://github.com/UltimateMacro/Ultimate-Macro-New-Era).
 
 ### Why might Windows or antivirus warn me?
 
