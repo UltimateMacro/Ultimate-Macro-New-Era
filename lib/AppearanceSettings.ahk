@@ -159,7 +159,7 @@ AppearanceRoot() {
 AppearanceOpenFolder() {
     try Run('explorer.exe "' AppearanceRoot() '"')
     catch as err
-        MsgBox(TranslateText(err.Message), TranslateText("Appearance"))
+        LocalizationMsgBox(err.Message, "Appearance", "Iconx")
 }
 
 AppearanceRefresh(view, selected := "default") {
@@ -223,7 +223,7 @@ AppearanceChoose(view, save) {
         view.info.Text := TranslateText(save ? "Applied" : "Previewing")
     } catch as err {
         AppearanceRestore(view)
-        MsgBox(TranslateText(err.Message), TranslateText("Appearance"))
+        LocalizationMsgBox(err.Message, "Appearance", "Iconx")
     }
 }
 
@@ -284,7 +284,7 @@ AppearanceTransfer(view, action) {
         AppearanceCopy(theme, source, destination)
         AppearanceRefresh(view, action = "import" ? theme["id"] : id)
     } catch as err {
-        MsgBox(TranslateText(err.Message), TranslateText("Appearance"))
+        LocalizationMsgBox(err.Message, "Appearance", "Iconx")
     }
 }
 
@@ -317,7 +317,7 @@ AppearanceRemove(view) {
     if id = "default" || id = "violet"
         return
     try {
-        if MsgBox(TranslateText("Move this custom theme and its assets to the Recycle Bin?"), TranslateText("Remove theme"), "YesNo") != "Yes"
+        if LocalizationMsgBox("Move this custom theme and its assets to the Recycle Bin?", "Remove theme", "YesNo Icon!") != "Yes"
             return
         destination := AppearanceRoot() "\" id
         if InStr(FileGetAttrib(destination), "L")
@@ -331,7 +331,7 @@ AppearanceRemove(view) {
         }
         AppearanceRefresh(view, view.before.id)
     } catch as err {
-        MsgBox(TranslateText(err.Message), TranslateText("Appearance"))
+        LocalizationMsgBox(err.Message, "Appearance", "Iconx")
     }
 }
 
@@ -364,7 +364,7 @@ AppearanceEdit(view, duplicate) {
         ApplyMacroDarkControls(editor)
         editor.Show()
     } catch as err {
-        MsgBox(TranslateText(err.Message), TranslateText("Appearance"))
+        LocalizationMsgBox(err.Message, "Appearance", "Iconx")
     }
 }
 
@@ -395,6 +395,6 @@ AppearanceEditorAction(view, editor, text, source, originalId, duplicate, save) 
         AppearanceEditorClose(view, editor)
         AppearanceRefresh(view, theme["id"])
     } catch as err {
-        MsgBox(TranslateText(err.Message), TranslateText("Appearance"))
+        LocalizationMsgBox(err.Message, "Appearance", "Iconx")
     }
 }

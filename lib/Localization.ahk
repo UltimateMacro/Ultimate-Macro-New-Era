@@ -202,8 +202,11 @@ LocalizationSaveChoice(ctrl, *) {
 }
 
 LocalizationMsgBox(text, title := "", options := "") {
+    global MacroDialogReady
     text := TranslateText(text)
     title := title = "" ? "" : TranslateText(title)
+    if (IsSet(MacroDialogReady) && MacroDialogReady)
+        return MacroDialog(text, title, options)
     if options != ""
         return MsgBox(text, title, options)
     if title != ""

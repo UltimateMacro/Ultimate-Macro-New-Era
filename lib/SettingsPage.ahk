@@ -37,7 +37,7 @@ SettingsLayout() {
     left := 24, right := 332, full := 652, leftW := 284, rightW := 344
     for row in [[Tab5_Section1,left,94,leftW,20], [Tab5_Line1,left,116,leftW,1],
         [Tab5_Section2,right,94,rightW,20], [Tab5_Line2,right,116,rightW,1],
-        [Tab5_Section3,left,292,full,20], [Tab5_Line3,left,319,full,1], [Tab5_Line4,left,426,full,1]] {
+        [Tab5_Section3,left,292,leftW,20], [Tab5_Line3,left,319,full,1], [Tab5_Line4,left,426,full,1]] {
         row[1].Move(row[2], row[3], row[4], row[5])
     }
     keys := [[Tab5_Lbl1,ChainKeyCtrl], [Tab5_Lbl2,BeatKeyCtrl], [Tab5_Lbl3,CaravanKeyCtrl], [Tab5_Lbl44,RaiseDeadKeyCtrl,Tab5_Help12],
@@ -63,20 +63,21 @@ SettingsLayout() {
         ctrl.Opt("+0x2000")
         ctrl.Move(523, 122 + (index - 1) * 27, 153, 28)
     }
-    MouseSpeedLbl.Move(332, 259, 75, 28)
-    MouseSpeedTxt.Move(408, 260, 22, 26)
-    MouseSpeedUpDown.Move(430, 260, 14, 26)
-    MouseDelayLbl.Move(450, 259, 76, 28)
-    MouseDelayTxt.Move(526, 260, 22, 26)
-    MouseDelayUpDown.Move(548, 260, 14, 26)
-    KeyDelayLbl.Move(565, 259, 70, 28)
-    KeyDelayTxt.Move(636, 260, 25, 26)
-    KeyDelayUpDown.Move(661, 260, 14, 26)
-    Tab1_Lbl4.Move(332, 288, 111, 29)
-    UpgradeDelayCtrl.Move(445, 290, 50, 26)
-    ; The timing controls sit above the recording grid.
-    Tab1_Lbl3.Move(502, 290, 105, 26)
-    TimeScaleModeCtrl.Move(609, 290, 67, 26)
+    ; Timing controls: two per row with room for longer translations. Timescale takes the
+    ; free fifth slot of the second checkbox column.
+    Tab1_Lbl3.Move(523, 231, 72, 26)
+    TimeScaleModeCtrl.Move(597, 231, 79, 26)
+    MouseSpeedLbl.Move(332, 259, 96, 28)
+    MouseSpeedTxt.Move(430, 260, 26, 26)
+    MouseSpeedUpDown.Move(456, 260, 14, 26)
+    MouseDelayLbl.Move(504, 259, 96, 28)
+    MouseDelayTxt.Move(602, 260, 30, 26)
+    MouseDelayUpDown.Move(632, 260, 14, 26)
+    KeyDelayLbl.Move(332, 288, 96, 29)
+    KeyDelayTxt.Move(430, 290, 26, 26)
+    KeyDelayUpDown.Move(456, 290, 14, 26)
+    Tab1_Lbl4.Move(504, 288, 96, 29)
+    UpgradeDelayCtrl.Move(602, 290, 50, 26)
     for index, row in [[PlcTowerTEXT,PlaceTowerKeyCtrl], [UpgTowerTEXT,UpgradeTowerKeyCtrl], [AlignCamTEXT,AlignCameraKeyCtrl],
         [DjTrackTEXT,ChangeDJTrackKeyCtrl], [SellTowTEXT,SellTowerKeyCtrl], [DelRecTEXT,DeleteTowerRecordingKeyCtrl],
         [RecInputsTEXT,RecordInputsKeyCtrl], [HoloTEXT,HoloKeyCtrl], [RaiseDeadTEXT,ChangeTargetsCTRL]] {

@@ -55,6 +55,7 @@ if (A_PtrSize == 4) {
 #Include lib\FarmingEarnings.ahk
 #Include lib\Appearance.ahk
 #Include lib\AppearanceSettings.ahk
+#Include lib\MacroDialog.ahk
 #Include lib\SettingsPage.ahk
 #Include lib\DiscordPage.ahk
 #Include lib\RecordPage.ahk
@@ -68,6 +69,8 @@ MacroAppearance.Load()
 global LocalizationAppearanceRefresh := (*) => MacroAppearance.Wording()
 global MacroClosing := false, MacroClosingManually := false
 OnExit(ShutdownMacro)
+; Dialogs use the themed MacroDialog from here on; earlier ones fall back to MsgBox.
+global MacroDialogReady := true
 
 global AppDataOpt := A_AppData "\Ultimate_Macro\Options"
 global SettingsFile := AppDataOpt "\Settings.tds"
@@ -607,14 +610,14 @@ if (autoRun = 1 && autoStrat != "" && FileExist(autoStrat)) {
     }
 }
 
-global MainGui := Gui("-Caption +Border +MaximizeBox +LastFound")
+global MainGui := Gui("-Caption +Border +LastFound")
 MainGui.BackColor := MacroAppearance.Color("background", "121212")
 
 global SystemHwnds := Map()
 MacroAppearance.wallpaper := MainGui.Add("Picture", "x0 y78 w700 h487 Hidden Disabled +0x0400000E", "")
 SystemHwnds[MacroAppearance.wallpaper.Hwnd] := true
 
-sysBar1 := AppearanceAdd(MainGui, "Progress", "x0 y3 w700 h39 Disabled Background0A0A0A", 0)
+sysBar1 := AppearanceAdd(MainGui, "Progress", "x0 y0 w700 h42 Disabled Background0A0A0A", 0)
 SystemHwnds[sysBar1.Hwnd] := true
 
 AppearanceFont(MainGui, "s11 w300 cFFFFFF", "Segoe UI")
@@ -629,13 +632,11 @@ GuiTitleCtrl.OnEvent("Click", MoveWindow)
 SystemHwnds[GuiTitleCtrl.Hwnd] := true
 
 AppearanceFont(MainGui, "s11 Norm cFFFFFF", "Marlett")
-global BtnMin := AppearanceAdd(MainGui, "Text", "x600 y12 w30 h25 Center BackgroundTrans", "0")
-global BtnMax := AppearanceAdd(MainGui, "Text", "x630 y12 w30 h25 Center BackgroundTrans", "1")
+global BtnMin := AppearanceAdd(MainGui, "Text", "x630 y12 w30 h25 Center BackgroundTrans", "0")
 global BtnClose := AppearanceAdd(MainGui, "Text", "x660 y12 w30 h25 Center BackgroundTrans", "r")
 BtnMin.OnEvent("Click", MinimizeWindow)
-BtnMax.OnEvent("Click", MaximizeWindow)
 BtnClose.OnEvent("Click", CloseWindow)
-for button in [BtnMin, BtnMax, BtnClose] {
+for button in [BtnMin, BtnClose] {
     SystemHwnds[button.Hwnd] := true
 }
 sysLine1 := AppearanceAdd(MainGui, "Progress", "x0 y42 w700 h1 Background222222", 0)
@@ -716,14 +717,14 @@ HoverEffect.Push(Tab1_Btn3)
 HoverEffect.Push(Tab1_Btn4) 
 
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global RotateStrategiesCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y190 vRotateStrategies 0x200 Checked" RotateStrategies, "Strategy Rotation")
+global RotateStrategiesCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y190 w130 vRotateStrategies 0x200 Checked" RotateStrategies, "Strategy Rotation")
 RotateStrategiesCtrl.OnEvent("Click", EnableStratRotation)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global SwapAfterLbl := AppearanceAdd(MainGui, "Text", "x148 y188 w70 h20 0x200 BackgroundTrans", "Swap after:")
+global SwapAfterLbl := AppearanceAdd(MainGui, "Text", "x168 y188 w68 h20 0x200 BackgroundTrans", "Swap after:")
 
 AppearanceFont(MainGui, "s9 w400 c000000") 
-global SwapAmountCtrl := AppearanceAdd(MainGui, "Edit", "x217 y186 w40 h22 +Border Number Center vSwapAmount", SwapAmount)
+global SwapAmountCtrl := AppearanceAdd(MainGui, "Edit", "x238 y186 w40 h22 +Border Number Center vSwapAmount", SwapAmount)
 
 SwapAmountCtrl.OnEvent("Change", (*) => (
     IniWrite(SwapAmountCtrl.Text, SettingsFile, "Options", "SwapAmount"),
@@ -731,7 +732,7 @@ SwapAmountCtrl.OnEvent("Change", (*) => (
 ))
 
 AppearanceFont(MainGui, "s9 w400 c000000")
-global SwapUnitCtrl := AppearanceAdd(MainGui, "DropDownList", "+0x210 x267 y186 w80 Choose" (SwapUnit = "Minutes" ? 2 : 1) " vSwapUnit", [TranslateText("Runs"), TranslateText("Minutes")])
+global SwapUnitCtrl := AppearanceAdd(MainGui, "DropDownList", "+0x210 x284 y186 w80 Choose" (SwapUnit = "Minutes" ? 2 : 1) " vSwapUnit", [TranslateText("Runs"), TranslateText("Minutes")])
 
 SwapUnitCtrl.OnEvent("Change", (*) => (
     IniWrite(LocalizationSwapUnitValue(SwapUnitCtrl.Value), SettingsFile, "Options", "SwapUnit"),
@@ -740,7 +741,7 @@ SwapUnitCtrl.OnEvent("Change", (*) => (
 ))
 
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global AutoEquipCtrl := AppearanceAdd(MainGui, "Checkbox", "x357 y190 vAutoEquip 0x200 Checked" AutoEquip, "Auto Equip Towers")
+global AutoEquipCtrl := AppearanceAdd(MainGui, "Checkbox", "x376 y190 w150 vAutoEquip 0x200 Checked" AutoEquip, "Auto Equip Towers")
 AutoEquipCtrl.OnEvent("Click", EnableAutoEquip)
 
 AppearanceFont(MainGui, "s10 w400 c3A86FF", "Segoe UI")
@@ -816,17 +817,18 @@ for index, strat in LoadedStrats {
     frameCtrl := AppearanceAdd(ChildGui, "Picture", "x" C1X " y" C1Y " w" CardW " h" CardH " +BackgroundTrans", "HBITMAP:*" hFrameBg)
     StrategyCardBackgrounds.Push(frameCtrl)
 
-    hIconBg := CreateGradientButton(56, 56, 8, "0xff2f353f", "0xff15171b", "0xff000000", "0x232c3a50", "", "Segoe UI", 10, 1)
-    AppearanceAdd(ChildGui, "Picture", "x" (C1X + 10) " y" (C1Y + 30) " w76 h76 +BackgroundTrans", "HBITMAP:*" hIconBg)
+    ; Tiles are drawn at the size they are shown so they stay sharp and do not overlap.
+    hIconBg := CreateGradientButton(64, 64, 8, "0xff2f353f", "0xff15171b", "0xff000000", "0x232c3a50", "", "Segoe UI", 10, 1)
+    AppearanceAdd(ChildGui, "Picture", "x" (C1X + 10) " y" (C1Y + 36) " w64 h64 +BackgroundTrans", "HBITMAP:*" hIconBg)
     
     diffImg := "Resources/Strats/images/" strat.difficulty ".png"
     if !FileExist(diffImg) {
         LogToConsole("Missing resource file: " diffImg, "Error", 0x1010)
     } else {
-        AppearanceAdd(ChildGui, "Picture", "x" (C1X + 20) " y" (C1Y + 40) " h56 w56 +BackgroundTrans", diffImg)
+        AppearanceAdd(ChildGui, "Picture", "x" (C1X + 14) " y" (C1Y + 40) " h56 w56 +BackgroundTrans", diffImg)
     }
 
-    AppearanceAdd(ChildGui, "Picture", "x" (C1X + 75) " y" (C1Y + 30) " w76 h76 +BackgroundTrans", "HBITMAP:*" hIconBg)
+    AppearanceAdd(ChildGui, "Picture", "x" (C1X + 80) " y" (C1Y + 36) " w64 h64 +BackgroundTrans", "HBITMAP:*" hIconBg)
     
     coinsCount := 0
     if RegExMatch(strat.income, "i)([\d,]+)\s*coins", &match) {
@@ -848,7 +850,7 @@ for index, strat in LoadedStrats {
     if !FileExist(rewardIcon) {
         LogToConsole("Missing resource file: " rewardIcon, "Error", 0x1010)
     } else {
-        AppearanceAdd(ChildGui, "Picture", "x" (C1X + 85) " y" (C1Y + 40) " h56 w56 +BackgroundTrans", rewardIcon)
+        AppearanceAdd(ChildGui, "Picture", "x" (C1X + 84) " y" (C1Y + 40) " h56 w56 +BackgroundTrans", rewardIcon)
     }
 
 
@@ -882,19 +884,31 @@ for index, strat in LoadedStrats {
         badgeColor1 := "0xff34a9e0", badgeColor2 := "0xff17559c"
     } else if (strat.difficulty = "Fallen") {
         badgeColor1 := "0xff17559c", badgeColor2 := "0xff351570"
+    } else if (strat.difficulty = "Voidcore") {
+        badgeColor1 := "0xff7b3fe4", badgeColor2 := "0xff1e0b45"
+    } else if (strat.difficulty = "Casual") {
+        badgeColor1 := "0xff3fb6a8", badgeColor2 := "0xff1a5a54"
+    } else if (strat.difficulty = "Intermediate") {
+        badgeColor1 := "0xffd9a21b", badgeColor2 := "0xff7a5407"
+    } else if (strat.difficulty = "Pizza Party") {
+        badgeColor1 := "0xffe0573a", badgeColor2 := "0xff8a2414"
+    } else if (strat.difficulty = "Badlands II") {
+        badgeColor1 := "0xffc98b4b", badgeColor2 := "0xff6e4420"
+    } else if (strat.difficulty = "Polluted Wasteland II") {
+        badgeColor1 := "0xff8dbf2e", badgeColor2 := "0xff3e5a10"
     } else {
         badgeColor1 := "0xb900ff2a", badgeColor2 := "0xff1a5f39"
     }
 
-    hgmMode := CreateGradientButton(102, 28, 3, badgeColor1, badgeColor2, "0x40000000", "0x7effffff", strat.difficulty != "" ? strat.difficulty : "Easy", "Segoe UI", 11, 1)
-    AppearanceAdd(ChildGui, "Picture", "x" (C1X + 145) " y" (C1Y + 35) " w102 h28 +BackgroundTrans", "HBITMAP:*" hgmMode)
+    hgmMode := CreateGradientButton(102, 28, 3, badgeColor1, badgeColor2, "0x40000000", "0x7effffff", strat.difficulty != "" ? strat.difficulty : "Easy", "Segoe UI", 11, 1, true)
+    AppearanceAdd(ChildGui, "Picture", "x" (C1X + 152) " y" (C1Y + 35) " w102 h28 +BackgroundTrans", "HBITMAP:*" hgmMode)
 
     AppearanceFont(ChildGui, "s9 w500 c9CA4B0", "Segoe UI")
     if strat.time != ""
-        AppearanceAdd(ChildGui, "Text", "x" (C1X + 155) " y" (C1Y + 65) " w202 h18 +0x4000 +BackgroundTrans", "🕒 " strat.time)
+        AppearanceAdd(ChildGui, "Text", "x" (C1X + 160) " y" (C1Y + 65) " w197 h18 +0x4000 +BackgroundTrans", "🕒 " strat.time)
     if strat.income != "" {
         compactIncome := RegExReplace(strat.income, "i)^(.*?Coins/h).*\bat 1x.*$", "$1 at 1x")
-        AppearanceAdd(ChildGui, "Text", "x" (C1X + 155) " y" (C1Y + (strat.time != "" ? 83 : 69)) " w202 h20 +0x4000 +BackgroundTrans", "⛃ " compactIncome)
+        AppearanceAdd(ChildGui, "Text", "x" (C1X + 160) " y" (C1Y + (strat.time != "" ? 83 : 69)) " w197 h20 +0x4000 +BackgroundTrans", "⛃ " compactIncome)
     }
 
     if ((strat.difficulty = "Hardcore" || strat.difficulty = "Voidcore")) {
@@ -949,7 +963,7 @@ if (ContentH > 0) {
     hSlider := CreateScrollThumb(SliderW, SliderH, 3, "0xFF6EA7FF", "0xff4076ce", "0xd4d4d4")
     hSliderBG := CreateScrollThumb(SliderW, FrameH, 3, "0xff000000", "0xff000000", "0x000000")
     
-    global SliderBG := AppearanceAdd(ChildGui, "Picture", "x" SliderX " y0 w" SliderW " h" FrameH+ContentH " +BackgroundTrans", "HBITMAP:*" hSliderBG)
+    global SliderBG := AppearanceAdd(ChildGui, "Picture", "x" SliderX " y0 w" SliderW " h" FrameH " +BackgroundTrans", "HBITMAP:*" hSliderBG)
     global Slider := AppearanceAdd(ChildGui, "Picture", "x" SliderX " y" sliderPos " w" SliderW " h" SliderH " +BackgroundTrans", "HBITMAP:*" hSlider)
     
     SliderBG.Visible := true
@@ -961,9 +975,9 @@ OnMessage(0x020A, OnMouseWheel)
 
 
 AppearanceFont(MainGui, "s11 w400 cFFFFFF", "Segoe UI")
-global Tab1_Start := AppearanceAdd(MainGui, "Text", "x30 y500 w300 h40 Center Background0e0e0f +Border 0x200", "Start (F1)")
+global Tab1_Start := AppearanceAdd(MainGui, "Text", "x30 y500 w315 h40 Center Background0e0e0f +Border 0x200", "Start (F1)")
 Tab1_Start.OnEvent("Click", StartStrategy)
-global Tab1_Stop := AppearanceAdd(MainGui, "Text",  "x340 y500 w330 h40 Center Background0e0e0f +Border 0x200", "Stop (F2)")
+global Tab1_Stop := AppearanceAdd(MainGui, "Text",  "x355 y500 w315 h40 Center Background0e0e0f +Border 0x200", "Stop (F2)")
 Tab1_Stop.OnEvent("Click", StopStrategy)
 
 HoverEffect.Push(Tab1_Start)
@@ -1166,7 +1180,7 @@ AppearanceFont(MainGui, "s9 w400 cFFFFFF", "Segoe UI")
 global UseUpgradeHCtrl := AppearanceAdd(MainGui, "Checkbox", "x310 y135 Hidden", "Use Hotkeys for Upgrading")
 UseUpgradeHCtrl.Value := (UseHForUpgrade = 1)
 global Tab5_Help6 := AppearanceAdd(MainGui, "Text", "x475 y135 w18 h18 0x200 Center Hidden", "?")
-Tab5_Help6.OnEvent("Click", HelpAutoCameraCorrection)
+Tab5_Help6.OnEvent("Click", HelpUpgradeHotkeys)
 
 global UseRestartBtnCtrl := AppearanceAdd(MainGui, "Checkbox", "x310 y160 Hidden", "Click Restart button")
 UseRestartBtnCtrl.Value := (UseRestartBtn = "1" || UseRestartBtn = 1)
@@ -1328,7 +1342,7 @@ CreditControls.Push(CreditPrev, CreditPageText, CreditNext)
 AppearanceFont(MainGui, "s10 italic cFFFFFF", "Segoe UI")
 global Credit_Support := AppearanceAdd(MainGui, "Link", "x30 y455 w640 h38 Hidden Center", "
 (
-You can *support* me and the macro with <a href="https://www.donationalerts.com/r/darksen1">real money</a> or with <a href="https://www.roblox.com/games/115405526400244/Raise-an-Onett">robux (press donations button when you joined)</a>.
+You can support me and the macro with <a href="https://www.donationalerts.com/r/darksen1">real money</a> or with <a href="https://www.roblox.com/games/115405526400244/Raise-an-Onett">robux (press donations button when you joined)</a>.
 I truly appreciate any support!
 )")
 
@@ -1336,7 +1350,7 @@ global Divider := AppearanceAdd(MainGui, "Progress", "x0 y500 w700 h1 Hidden Bac
 global FooterBg := AppearanceAdd(MainGui, "Progress", "x0 y501 w700 h64 Disabled Hidden Background0f0f0f", 0)
 
 AppearanceFont(MainGui, "s10 italic cFFFFFF", "Segoe UI")
-global version_text := AppearanceAdd(MainGui, "Text", "x30 y520 +0x80 BackgroundTrans Hidden", "1.3.3c made by darksen & UM developers")
+global version_text := AppearanceAdd(MainGui, "Text", "x30 y520 +0x80 BackgroundTrans Hidden", ver " made by darksen & UM developers")
 
 global githubImg := AppearanceAdd(MainGui, "Picture", "x580 y520 w24 h-1 Hidden BackgroundTrans", "Resources\github.png")
 githubImg.OnEvent("Click", githubLink)
@@ -1441,7 +1455,8 @@ Hoverwatchdog(*) {
     CoordMode("Mouse", oldMode)
     
     try {
-        WinGetPos(&mX, &mY,,, "ahk_id " hMain)
+        ; Control positions are client-relative, so measure from the client area, not the outer border.
+        WinGetClientPos(&mX, &mY,,, "ahk_id " hMain)
         mouseX := screenX - mX
         mouseY := screenY - mY
     } catch {
@@ -1607,7 +1622,7 @@ Hoverwatchdog(*) {
         matchedGrad := false
         
         try {
-            WinGetPos(&chX, &chY,,, "ahk_id " hChild)
+            WinGetClientPos(&chX, &chY,,, "ahk_id " hChild)
             childMouseX := screenX - chX
             childMouseY := screenY - chY
         } catch {
@@ -1743,20 +1758,11 @@ MoveWindow(ctrl, *) {
 MinimizeWindow(ctrl, *) {
     MainGui.Minimize()
 }
-MaximizeWindow(ctrl, *) {
-    if WinGetMinMax("ahk_id " MainGui.Hwnd) = 1
-        MainGui.Restore()
-    else
-        MainGui.Maximize()
-}
-
 MacroResizeTitle(gui, mode, width, height) {
     if MacroClosing || mode = -1
         return
-    BtnMin.Move(width-100)
-    BtnMax.Move(width-70)
+    BtnMin.Move(width-70)
     BtnClose.Move(width-40)
-    BtnMax.Text := mode = 1 ? "2" : "1"
     sysBar1.Move(,,width)
     sysLine1.Move(,,width)
     sysLine2.Move(,,width)
@@ -1827,7 +1833,7 @@ OnMouseWheel(wp, lp, msg, hwnd) {
 
 
 OnScroll(wp, lp, msg, hwnd) {
-    global ChildGui, CurrentScrollPos, ContentH, FrameH, SliderH, Slider
+    global ChildGui, CurrentScrollPos, ContentH, FrameH, SliderH, Slider, SliderBG
     ch := ChildGui.Hwnd
     if (hwnd != ch)
         return
@@ -1844,6 +1850,8 @@ OnScroll(wp, lp, msg, hwnd) {
     if newPos != CurrentScrollPos {
         DllCall("ScrollWindow", "Ptr", hwnd, "Int", 0, "Int", CurrentScrollPos - newPos, "Ptr", 0, "Ptr", 0)
         CurrentScrollPos := newPos
+        ; ScrollWindow moves every child, so pin the track and thumb back in view.
+        SliderBG.Move(, 0)
         Slider.Move(, Round(newPos / maxScroll * (FrameH - SliderH)))
         DllCall("UpdateWindow", "Ptr", hwnd)
     }
@@ -1874,6 +1882,16 @@ UpdateStratRotationControls(saveSettings) {
 
     AutoEquipCtrl.Enabled := !show
 
+    ; Collapse the Strategy 2 row when rotation is off so no empty gap is left.
+    rowY := show ? 190 : 160
+    RotateStrategiesCtrl.Move(30, rowY)
+    SwapAfterLbl.Move(168, rowY - 2)
+    SwapAmountCtrl.Move(238, rowY - 4)
+    SwapUnitCtrl.Move(284, rowY - 4)
+    Tab1_Section2.Move(30, rowY + 35)
+    Tab1_Line2.Move(30, rowY + 58)
+    StrategyFrameResize(rowY + 70, 480 - (rowY + 70))
+
     if (show) {
         AutoEquipCtrl.Value := 1
         v := MainGui.Submit(false)
@@ -1882,14 +1900,41 @@ UpdateStratRotationControls(saveSettings) {
             IniWrite(AutoEquip, SettingsFile, "Options", "AutoEquip")
         SwapAmount := SwapAmountCtrl.Text
         SwapUnit := LocalizationSwapUnitValue(SwapUnitCtrl.Value)
-        AutoEquipCtrl.Move(357, 190)
+        AutoEquipCtrl.Move(376, rowY)
         if saveSettings {
             IniWrite(SwapAmount, SettingsFile, "Options", "SwapAmount")
             IniWrite(SwapUnit, SettingsFile, "Options", "SwapUnit")
         }
     } else {
-        AutoEquipCtrl.Move(155, 190)
+        AutoEquipCtrl.Move(168, rowY)
     }
+
+    ; The dark-themed Edit/DDL frames leave ghost borders at their old spot after a hide + move,
+    ; so repaint the window (the same redraw a tab switch does).
+    if (saveSettings && IsSet(MainGui) && DllCall("IsWindowVisible", "Ptr", MainGui.Hwnd))
+        FarmRedraw()
+}
+
+StrategyFrameResize(y, h) {
+    global FrameY, FrameH, ContentH, SliderH, SliderW, Slider, SliderBG, CurrentScrollPos, ChildGui
+    if (FrameY = y && FrameH = h)
+        return
+    if (CurrentScrollPos) {
+        DllCall("ScrollWindow", "Ptr", ChildGui.Hwnd, "Int", 0, "Int", CurrentScrollPos, "Ptr", 0, "Ptr", 0)
+        CurrentScrollPos := 0
+    }
+    FrameY := y, FrameH := h
+    SliderH := ContentH <= FrameH ? FrameH : Max(30, Round(FrameH * FrameH / ContentH))
+    for pair in [[Slider, CreateScrollThumb(SliderW, SliderH, 3, "0xFF6EA7FF", "0xff4076ce", "0xd4d4d4")],
+        [SliderBG, CreateScrollThumb(SliderW, FrameH, 3, "0xff000000", "0xff000000", "0x000000")]] {
+        old := SendMessage(0x172, 0, pair[2], pair[1].Hwnd) ; STM_SETIMAGE
+        if (old && old != pair[2])
+            DeleteObject(old)
+    }
+    SliderBG.Move(, 0, , FrameH)
+    Slider.Move(, 0, , SliderH)
+    if DllCall("IsWindowVisible", "Ptr", ChildGui.Hwnd)
+        ShowChildGui()
 }
 
 EnableAutoEquip(*) {
@@ -3476,7 +3521,7 @@ HelpRestartBtn(*) {
 HelpPlayAgainBtn(*) {
     ModernMsgBox("Info", "If this setting is ON, the macro will use the play again button when you win.", "OK")
 }
-HelpAutoCameraCorrection(*) {
+HelpUpgradeHotkeys(*) {
     ModernMsgBox("Info", "The macro will use tds keybind when upgrading the tower.`n`nIt's recommended to turn it ON.", "OK")
 }
 HelpBrawler(*) {
@@ -7256,7 +7301,7 @@ InArray(arr, value) {
     return false
 }
 
-CreateGradientButton(w, h, r, colorStart, colorEnd, shadowColor, strokeColor, btnText := "...", textFont := "Segoe UI", textSize := 12, gradientDirection := 0) {
+CreateGradientButton(w, h, r, colorStart, colorEnd, shadowColor, strokeColor, btnText := "...", textFont := "Segoe UI", textSize := 12, gradientDirection := 0, fitText := false) {
     hdc := GetDC(0)
     hbm := CreateDIBSection(w, h)
     hdcMem := CreateCompatibleDC()
@@ -7302,6 +7347,16 @@ CreateGradientButton(w, h, r, colorStart, colorEnd, shadowColor, strokeColor, bt
 
     hFontfamily := Gdip_FontFamilyCreate(textFont)
     hFont := Gdip_FontCreate(hFontfamily, textSize, 1) 
+    ; Shrink long labels (e.g. "Polluted Wasteland II") until they fit inside the badge.
+    while (fitText && btnText != "" && textSize > 7) {
+        CreateRectF(&measureRC, 0, 0, 0, 0)
+        measured := StrSplit(Gdip_MeasureString(G, btnText, hFont, hFormat, &measureRC), "|")
+        if (measured.Length < 3 || measured[3] <= bw - 4)
+            break
+        textSize -= 0.5
+        Gdip_DeleteFont(hFont)
+        hFont := Gdip_FontCreate(hFontfamily, textSize, 1)
+    }
     RC := Buffer(16, 0)
     
     NumPut("float", bx, "float", by + 1, "float", bw, "float", bh, RC)
