@@ -1778,8 +1778,8 @@ CloseWindow(ctrl, *) {
     ExitApp()
 }
 DiscordLink(ctrl, *) {
-    Run("https://discord.gg/DQnc2JDJtr")
-}
+    Run("https://github.com/UltimateMacro/Ultimate-Macro-New-Era")
+ }
 githubLink(ctrl, *) {
     Run("https://github.com/DarksenDev/tds-macro")
 }
