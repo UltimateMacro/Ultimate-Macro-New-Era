@@ -1,54 +1,69 @@
 DiscordPageBuild(gui) {
     global
-    local routeLabel, routeReveal, mentionNote, webhookReveal, revealBot, webhookTest, botTest, index, row, spec
+    local mentionHeading, blockY, routeLabel, routeReveal, pings, webhookReveal, revealBot, webhookTest, botTest, index, row, spec
     DiscordPageTabs := [AppearanceDarkButton(gui, "x244 y94 w112 h30 Hidden", "Webhook", 2),
         AppearanceDarkButton(gui, "x364 y94 w92 h30 Hidden", "Bot", 3)]
     DiscordPageTabs[1].OnEvent("Click", (*) => DiscordPageShow(false))
     DiscordPageTabs[2].OnEvent("Click", (*) => DiscordPageShow(true))
-    DiscordPageStatus := DiscordPageLabel(gui, "x206 y502 w292 h32", "")
+    DiscordPageStatus := DiscordPageLabel(gui, "x206 y516 w292 h30 Center", "")
 
-    DiscordWebhookTab.Push(DiscordPageLabel(gui, "x24 y139 w230 h20", "Connection", true))
-    WebhookEnabledCtrl := DiscordPageCheck(gui,"x500 y136 w176 h26","Enable Webhook",WebhookEnabled)
-    DiscordWebhookTab.Push(WebhookEnabledCtrl, DiscordPageLabel(gui, "x24 y169 w230 h20", "Webhook URL:"))
-    WebhookLinkCtrl := DiscordPageEdit(gui, "x24 y191 w540 h27 Password", WebhookLink)
-    webhookReveal := DiscordRevealButton(gui, WebhookLinkCtrl, 574, 191)
-    DiscordWebhookTab.Push(WebhookLinkCtrl, webhookReveal, DiscordPageLabel(gui, "x24 y231 w260 h22", "Notifications", true))
-    SendCurrCtrl := DiscordPageCheck(gui,"x24 y256 w310 h26","Send Statistics",SendCurrenciesEnabled)
-    DebugLogsCtrl := DiscordPageCheck(gui,"x356 y256 w320 h26","Debug Logs",WebhookDebugLogs)
-    WebhookScreenshotsCtrl := DiscordPageCheck(gui,"x24 y285 w310 h26","Automatic screenshots",WebhookScreenshots)
-    WebhookTriumphScreenshotsCtrl := DiscordPageCheck(gui,"x356 y285 w320 h26","Triumph and Loss screenshots",WebhookTriumphScreenshots)
+    DiscordMentionShift := 0
+    ; Vertical rhythm: title -> 24 px -> first row; rows every 28 px; 16 px between groups. Rows are 24 px tall
+    ; (28 for text fields) and share a center. Mentions moves up 32 px if the results URL row is hidden.
+    DiscordWebhookTab.Push(DiscordPageLabel(gui, "x24 y134 w230 h20", "Connection", true))
+    WebhookEnabledCtrl := DiscordPageCheck(gui,"x500 y132 w176 h24","Enable Webhook",WebhookEnabled)
+    DiscordWebhookTab.Push(WebhookEnabledCtrl, DiscordPageLabel(gui, "x24 y160 w230 h20", "Webhook URL:"))
+    WebhookLinkCtrl := DiscordPageEdit(gui, "x24 y182 w540 h28 Password", WebhookLink)
+    webhookReveal := DiscordRevealButton(gui, WebhookLinkCtrl, 574, 182)
+    DiscordWebhookTab.Push(WebhookLinkCtrl, webhookReveal, DiscordPageLabel(gui, "x24 y226 w260 h20", "Notifications", true))
+    SendCurrCtrl := DiscordPageCheck(gui,"x24 y250 w310 h24","Send Statistics",SendCurrenciesEnabled)
+    DebugLogsCtrl := DiscordPageCheck(gui,"x356 y250 w320 h24","Debug Logs",WebhookDebugLogs)
+    WebhookScreenshotsCtrl := DiscordPageCheck(gui,"x24 y278 w310 h24","Automatic screenshots",WebhookScreenshots)
+    WebhookTriumphScreenshotsCtrl := DiscordPageCheck(gui,"x356 y278 w320 h24","Triumph and Loss screenshots",WebhookTriumphScreenshots)
     DiscordWebhookTab.Push(SendCurrCtrl,DebugLogsCtrl,WebhookScreenshotsCtrl,WebhookTriumphScreenshotsCtrl)
-    DiscordWebhookTab.Push(DiscordPageLabel(gui,"x24 y322 w270 h20","Channel routing",true))
-    WebhookSepatateTriumphScreenshotsCtrl := DiscordPageCheck(gui,"x24 y345 w650 h25","Send match results to a separate channel",WebhookSepatateTriumphScreenshots)
-    routeLabel := DiscordPageLabel(gui,"x24 y378 w148 h27","Results webhook URL")
-    WebhookLinkCtrl2 := DiscordPageEdit(gui,"x176 y375 w388 h27 Password",WebhookLink2)
-    routeReveal := DiscordRevealButton(gui,WebhookLinkCtrl2,574,375)
+    DiscordWebhookTab.Push(DiscordPageLabel(gui,"x24 y318 w270 h20","Channel routing",true))
+    WebhookSepatateTriumphScreenshotsCtrl := DiscordPageCheck(gui,"x24 y342 w650 h24","Send match results to a separate channel",WebhookSepatateTriumphScreenshots)
+    routeLabel := DiscordPageLabel(gui,"x24 y370 w148 h28 0x200","Results webhook URL")
+    WebhookLinkCtrl2 := DiscordPageEdit(gui,"x176 y370 w388 h28 Password",WebhookLink2)
+    routeReveal := DiscordRevealButton(gui,WebhookLinkCtrl2,574,370)
     DiscordRoutingControls := [routeLabel,WebhookLinkCtrl2,routeReveal]
     DiscordWebhookTab.Push(WebhookSepatateTriumphScreenshotsCtrl,DiscordRoutingControls*)
-    DiscordWebhookTab.Push(DiscordPageLabel(gui,"x24 y410 w180 h20","Mentions",true))
-    WebhookMentionToggle := DiscordPageCheck(gui,"x24 y432 w324 h27","Mention me on important events",IniRead(SettingsFile,"Webhook","MentionEvents",0))
-    mentionNote := DiscordPageLabel(gui,"x24 y460 w324 h33","Wins, losses, and when Timescale tickets run out.")
-    WebhookMentionLabel := DiscordPageLabel(gui,"x356 y432 w320 h22","Discord user ID")
-    WebhookMentionIDCtrl := DiscordPageEdit(gui,"x356 y457 w320 h27 Number Limit20",WebhookUserID)
-    DiscordMentionControls := [WebhookMentionLabel,WebhookMentionIDCtrl]
-    DiscordWebhookTab.Push(WebhookMentionToggle,mentionNote,DiscordMentionControls*)
-    webhookTest := AppearanceDarkButton(gui,"x508 y502 w168 h32 Hidden","Test Webhook")
+    mentionHeading := DiscordPageLabel(gui,"x24 y414 w180 h20","Mentions",true)
+    DiscordWebhookTab.Push(mentionHeading)
+    pings := PingSettingsRead(SettingsFile)
+    WebhookMentionToggle := DiscordPageCheck(gui,"x24 y438 w250 h24","Mention me on important events",pings.general)
+    WebhookMentionLabel := DiscordPageLabel(gui,"x290 y438 w104 h24 0x200","Discord user ID")
+    WebhookMentionIDCtrl := DiscordPageEdit(gui,"x398 y436 w278 h28 Number Limit20",WebhookUserID)
+    WebhookPingWinCtrl := DiscordPageCheck(gui,"x24 y472 w104 h24","Ping on Win",pings.win)
+    WebhookPingLossCtrl := DiscordPageCheck(gui,"x132 y472 w112 h24","Ping on Loss",pings.loss)
+    WebhookPingTimescaleCtrl := DiscordPageCheck(gui,"x248 y472 w156 h24","Timescale Depleted",pings.timescale)
+    WebhookPingStreakCtrl := DiscordPageCheck(gui,"x408 y472 w132 h24","Ping on Loss Streak",pings.streak)
+    WebhookStreakAtCtrl := DiscordPageEdit(gui,"x544 y470 w48 h28 Center Number Limit2",pings.streakAt)
+    DiscordMentionControls := [WebhookMentionLabel,WebhookMentionIDCtrl,WebhookPingWinCtrl,WebhookPingLossCtrl,
+        WebhookPingTimescaleCtrl,WebhookPingStreakCtrl,WebhookStreakAtCtrl]
+    DiscordWebhookTab.Push(WebhookMentionToggle,DiscordMentionControls*)
+    DiscordMentionBlock := []
+    for ctrl in [mentionHeading,WebhookMentionToggle,DiscordMentionControls*] {
+        ctrl.GetPos(, &blockY)
+        DiscordMentionBlock.Push([ctrl,blockY])
+    }
+    webhookTest := AppearanceDarkButton(gui,"x508 y508 w168 h32 Hidden","Test Webhook")
     webhookTest.OnEvent("Click", DiscordTestConnection.Bind(false))
     DiscordWebhookTab.Push(DiscordGuide(gui,"Webhook setup guide","https://support.discord.com/hc/en-us/articles/228383668"),webhookTest)
 
-    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y139 w230 h20","Connection",true))
-    BotEnabledCtrl := DiscordPageCheck(gui,"x500 y136 w176 h26","Enable Bot",BotEnabled)
-    BotTokenCtrl := DiscordPageEdit(gui,"x24 y191 w540 h27 Password",BotToken)
-    revealBot := DiscordRevealButton(gui,BotTokenCtrl,574,191)
-    DiscordBotTab.Push(BotEnabledCtrl,DiscordPageLabel(gui,"x24 y169 w230 h20","Bot Token:"),BotTokenCtrl,revealBot)
-    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y242 w340 h20","Bot configuration",true))
-    ChannelIDCtrl := DiscordPageEdit(gui,"x24 y296 w314 h27 Number Limit20",ChannelID)
-    WebhookUserIDCtrl2 := DiscordPageEdit(gui,"x362 y296 w314 h27 Number Limit20",UserID)
-    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y271 w314 h20","Channel ID:"),DiscordPageLabel(gui,"x362 y271 w314 h20","User ID:"),ChannelIDCtrl,WebhookUserIDCtrl2)
-    BotPrefixCtrl := DiscordPageEdit(gui,"x173 y349 w52 h27 Center Limit1",IniRead(BotSettings,"Settings","Prefix","!"))
-    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y351 w145 h24","Command prefix"), BotPrefixCtrl,
-        DiscordPageLabel(gui,"x237 y351 w439 h36","One punctuation symbol. Default is !. Use help to list commands."))
-    botTest := AppearanceDarkButton(gui,"x508 y502 w168 h32 Hidden","Test Bot")
+    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y134 w230 h20","Connection",true))
+    BotEnabledCtrl := DiscordPageCheck(gui,"x500 y132 w176 h24","Enable Bot",BotEnabled)
+    BotTokenCtrl := DiscordPageEdit(gui,"x24 y182 w540 h28 Password",BotToken)
+    revealBot := DiscordRevealButton(gui,BotTokenCtrl,574,182)
+    DiscordBotTab.Push(BotEnabledCtrl,DiscordPageLabel(gui,"x24 y160 w230 h20","Bot Token:"),BotTokenCtrl,revealBot)
+    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y226 w340 h20","Bot configuration",true))
+    ChannelIDCtrl := DiscordPageEdit(gui,"x24 y274 w314 h28 Number Limit20",ChannelID)
+    WebhookUserIDCtrl2 := DiscordPageEdit(gui,"x362 y274 w314 h28 Number Limit20",UserID)
+    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y250 w314 h20","Channel ID:"),DiscordPageLabel(gui,"x362 y250 w314 h20","User ID:"),ChannelIDCtrl,WebhookUserIDCtrl2)
+    BotPrefixCtrl := DiscordPageEdit(gui,"x173 y318 w52 h28 Center Limit1",IniRead(BotSettings,"Settings","Prefix","!"))
+    DiscordBotTab.Push(DiscordPageLabel(gui,"x24 y318 w145 h28 0x200","Command prefix"), BotPrefixCtrl,
+        DiscordPageLabel(gui,"x237 y318 w439 h28 0x200","One punctuation symbol. Default is !. Use help to list commands."))
+    botTest := AppearanceDarkButton(gui,"x508 y508 w168 h32 Hidden","Test Bot")
     botTest.OnEvent("Click",DiscordTestConnection.Bind(true))
     DiscordBotTab.Push(DiscordGuide(gui,"Bot setup guide","https://youtu.be/eAQ5Hm7fQu4"),botTest)
     DiscordSecrets := Map(WebhookLinkCtrl,webhookReveal,WebhookLinkCtrl2,routeReveal,BotTokenCtrl,revealBot)
@@ -65,10 +80,14 @@ DiscordPageBuild(gui) {
         [DebugLogsCtrl,"WebhookDebugLogs","WebhookDebugLogs"],[WebhookScreenshotsCtrl,"WebhookScreenshots","WebhookScreenshots"],
         [WebhookTriumphScreenshotsCtrl,"WebhookTriumphScreenshots","WebhookTriumphScreenshots"],
         [WebhookSepatateTriumphScreenshotsCtrl,"WebhookSepatateTriumphScreenshots","WebhookSepatateTriumphScreenshots"],
-        [WebhookMentionToggle,"","MentionEvents"],[BotEnabledCtrl,"BotEnabled","Enabled"]] {
-        spec := {name:row[2],key:row[3],kind:"toggle",bot:index = 8}
+        [WebhookMentionToggle,"","MentionEvents"],[BotEnabledCtrl,"BotEnabled","Enabled"],
+        [WebhookPingWinCtrl,"","MentionOnWin",1],[WebhookPingLossCtrl,"","MentionOnLoss",1],
+        [WebhookPingTimescaleCtrl,"","MentionOnTimescale",1],[WebhookPingStreakCtrl,"","MentionOnLossStreak",0]] {
+        spec := {name:row[2],key:row[3],kind:"toggle",bot:index = 8,def:row.Has(4) ? row[4] : 0}
         row[1].OnEvent("Click",DiscordSaveField.Bind(spec))
     }
+    spec := {name:"",key:"MentionLossStreakAt",kind:"threshold",bot:false,def:3}
+    WebhookStreakAtCtrl.OnEvent("Change",DiscordQueueField.Bind(spec))
 }
 
 DiscordPageLabel(gui, options, caption, heading := false) {
@@ -87,7 +106,7 @@ DiscordPageEdit(gui, options, value) {
 }
 
 DiscordGuide(gui, caption, url) {
-    ctrl := AppearanceDarkButton(gui,"x24 y502 w174 h32 Hidden",caption)
+    ctrl := AppearanceDarkButton(gui,"x24 y508 w174 h32 Hidden",caption)
     ctrl.OnEvent("Click",(*) => Run(url))
     return ctrl
 }
@@ -126,12 +145,21 @@ DiscordPageShow(bot) {
 }
 
 DiscordDependencies() {
+    global DiscordMentionShift, DiscordMentionBlock
     if CurrentTab != "Tab4" || DiscordBotSettingsOpen
         return
     for ctrl in DiscordRoutingControls
         ctrl.Visible := !!WebhookSepatateTriumphScreenshotsCtrl.Value
     for ctrl in DiscordMentionControls
         ctrl.Visible := !!WebhookMentionToggle.Value
+    ; Without the results URL row, Mentions moves up so no gap is left above it.
+    shift := WebhookSepatateTriumphScreenshotsCtrl.Value ? 0 : 32
+    if shift != DiscordMentionShift {
+        DiscordMentionShift := shift
+        for row in DiscordMentionBlock
+            row[1].Move(, row[2] - shift)
+        FarmRedraw()
+    }
 }
 
 DiscordStatus(message := "") {
@@ -165,6 +193,15 @@ DiscordSaveField(spec, ctrl, *) {
         if spec.kind = "id" && !WebhookMentionIDValid(value) {
             DiscordStatus("Enter a valid Discord ID.")
             return
+        }
+        if spec.kind = "threshold" {
+            if !RegExMatch(value,"^[+-]?\d+$") {
+                DiscordStatus("Enter a number from 1 to 99.")
+                return
+            }
+            value := PingThresholdClamp(value)
+            if ctrl.Value != value
+                ctrl.Value := value
         }
         if spec.kind = "toggle" && value {
             SettingsFlush()
@@ -204,7 +241,7 @@ DiscordSaveField(spec, ctrl, *) {
         DiscordStatus()
     } catch {
         if spec.kind = "toggle"
-            ctrl.Value := IniRead(spec.bot ? BotSettings : SettingsFile, spec.bot ? "Settings" : "Webhook", key, 0)
+            ctrl.Value := IniRead(spec.bot ? BotSettings : SettingsFile, spec.bot ? "Settings" : "Webhook", key, spec.HasProp("def") ? spec.def : 0)
         DiscordDependencies()
         DiscordStatus("Couldn't save settings.")
     }

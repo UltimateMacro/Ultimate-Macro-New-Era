@@ -111,6 +111,9 @@
  */
 class OCR {
     static Version => "2.0.0"
+    ; Maximum time in ms for each wait on an asynchronous WinRT operation (0 = wait without limit, as before).
+    ; If it expires, WaitForAsync cancels the operation and throws TimeoutError. Enabled by whoever needs it (the watchdog).
+    static AsyncTimeoutMs := 0
     static IID_IRandomAccessStream := "{905A0FE1-BC53-11DF-8C49-001E4FC686DA}"
          , IID_IPicture            := "{7BF80980-BF32-101A-8BBB-00AA00300CAB}"
          , IID_IAsyncInfo          := "{00000036-0000-0000-C000-000000000046}"
@@ -1687,7 +1690,7 @@ class OCR {
     static DeleteHString(hString) => DllCall("Combase.dll\WindowsDeleteString", "ptr", hString)
     
     static WaitForAsync(&obj) {
-        local AsyncInfo := ComObjQuery(obj, this.IID_IAsyncInfo), status, ErrorCode
+        local AsyncInfo := ComObjQuery(obj, this.IID_IAsyncInfo), status, ErrorCode, startTick := A_TickCount
         Loop {
             ComCall(7, AsyncInfo, "uint*", &status:=0)   ; IAsyncInfo.Status
             if (status != 0) {
@@ -1696,6 +1699,10 @@ class OCR {
                     throw Error("AsyncInfo failed with status error " ErrorCode, -1)
                 }
                 break
+            }
+            if (this.AsyncTimeoutMs > 0 && A_TickCount - startTick > this.AsyncTimeoutMs) {
+                try ComCall(9, AsyncInfo)   ; IAsyncInfo.Cancel
+                throw TimeoutError("OCR async timeout", -1)
             }
             Sleep this.PerformanceMode ? -1 : 0
         }

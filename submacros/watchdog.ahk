@@ -20,8 +20,14 @@ SetWorkingDir(A_ScriptDir "\..\")
 #Include "%A_LineFile%\..\..\lib\TowerXPRewards.ahk"
 #Include "%A_LineFile%\..\..\lib\BatchProgress.ahk"
 #Include "%A_LineFile%\..\..\lib\WebhookMentions.ahk"
+#Include "%A_LineFile%\..\..\lib\WebhookPings.ahk"
 #Include "%A_LineFile%\..\..\lib\JSON.ahk"
 #Include "%A_LineFile%\..\..\lib\EarningsLog.ahk"
+#Include "%A_LineFile%\..\..\lib\SafeExit.ahk"
+#Include "%A_LineFile%\..\..\lib\LobbyGuard.ahk"
+#Include "%A_LineFile%\..\..\lib\LossRestart.ahk"
+#Include "%A_LineFile%\..\..\lib\RobloxErrorDialog.ahk"
+#Include "%A_LineFile%\..\..\lib\MapMatch.ahk"
 
 Opt := A_AppData "\Ultimate_Macro\Options"
 SettingsFile := Opt "\Settings.tds"
@@ -53,7 +59,11 @@ global cancel := ResourcesDir "\cancel.png"
 pToken := Gdip_Startup()
 
 OnExit(CleanupGdip)
- 
+
+; Deadline for the OCR's asynchronous WinRT waits: if Windows does not respond, WaitForAsync throws TimeoutError
+; (reading the error dialog is already in a try) instead of leaving the watchdog hung.
+; In a try: it is the first reference to the OCR class; if WinRT fails to initialize it, the watchdog must not die on startup.
+try OCR.AsyncTimeoutMs := 5000
 
 global ID := Random(0.0, 1.0)
 
@@ -79,11 +89,16 @@ Loop 60 {
     Sleep(500)
 }
 loopCounter := 0
+errorDialogHits := 0
 
 Loop {
     getRobloxPos(,,&w,&h)
 
     loopCounter++ 
+
+    ; At most one ini read per second (the loop runs every ~300 ms or more).
+    if (Mod(loopCounter, 4) == 0 && WatchdogPhaseStuck(&stuckPhase))
+        WatchdogLobbyFail("phase " stuckPhase " stuck")
 
     if (Mod(loopCounter, 15) == 0) {
         if !Integer(IniRead(StateFile, "State", "Running", 0)) {
@@ -91,19 +106,24 @@ Loop {
         }
     }
 
-    if WinExist("Roblox Crash") {
+    if RobloxCrashWindowShown() {
         if (WebhookEnabled && WebhookLink != "") {
             SendScreenshot(,"Roblox has crashed!")
         }
-        RestartMain()
+        WatchdogRestart("Roblox closed with an error")
         return
     }
 
     if !WinExist("Roblox ahk_exe RobloxPlayerBeta.exe") && !WinExist("Roblox ahk_exe ApplicationFrameHost.exe") {
+        ; In "launch" the opening deadline belongs to Main; if it hangs, the phase limit expires and counts.
+        if WatchdogDefersToMain() {
+            Sleep(1000)
+            continue
+        }
         if (WebhookEnabled && WebhookLink != "") {
             SendScreenshot(,"Roblox is not running!")
         }
-        RestartMain()
+        WatchdogRestart("Roblox is not open")
         return
     }
 
@@ -119,14 +139,14 @@ Loop {
                 if (WebhookEnabled && WebhookLink != "") {
                     SendScreenshot(, "Disconnected, rejoining")
                 }
-                RestartMain()
+                WatchdogRestart("disconnection")
                 ExitApp()
             } else if ImageSearch(&FoundX, &FoundY, 0, 0, sw, sh, "*26 Resources/disconnected2.png") {
                 CoordMode("Pixel", "Client")
                 if (WebhookEnabled && WebhookLink != "") {
                     SendScreenshot(, "Disconnected, rejoining")
                 }
-                RestartMain()
+                WatchdogRestart("disconnection")
                 ExitApp()
             }
         } catch Error as err {
@@ -136,6 +156,29 @@ Loop {
         CoordMode("Pixel", "Client")
     }
 
+    ; Roblox error dialogs via OCR (kicked, idle, other account, join error, error code).
+    ; Two positive reads in consecutive passes of this block are needed; an empty one resets the counter to zero.
+    if (Mod(loopCounter, 6) == 1) {
+        errorReason := ""
+        try {
+            errorReason := WatchdogErrorDialogCheck()
+            if (errorReason = "") {
+                errorDialogHits := 0
+            } else {
+                errorDialogHits++
+            }
+        } catch {
+            errorReason := ""
+            errorDialogHits := 0
+        }
+        ; Outside the try: if the notice or the restart fails halfway it is not hidden, and the loop does not carry on with Main closed.
+        if (errorReason != "" && errorDialogHits >= 2) {
+            if (WebhookEnabled && WebhookLink != "") {
+                try SendScreenshot(, "Roblox error: " errorReason ", rejoining")
+            }
+            WatchdogRestart("Roblox error: " errorReason)
+        }
+    }
 
     if (Mod(loopCounter, 2) == 0) {
         resTriumph1 := AdvancedImageSearch(TriumphImg1, w * 0.2, h * 0.2, w * 0.6, h * 0.7)
@@ -143,6 +186,7 @@ Loop {
         if (resTriumph1.status == "success" && resTriumph1.score > 0.7) {
             matchEnded := A_TickCount
             CloseMain()
+            try LossRestartRecord(StateFile, SettingsFile, "Triumph")
             Sleep 1300
             try SendInfo("Triumph", matchEnded)
             BatchFinishMatch(SettingsFile, StateFile)
@@ -150,25 +194,55 @@ Loop {
             ExitApp()
         }
     } else {
-        resTriumph2 := AdvancedImageSearch(TriumphImg2, w * 0.2, h * 0.2, w * 0.6, h * 0.7)
-        Sleep 200
+        ; YouLost first: the Play Again button also appears on the defeat screen, so a defeat
+        ; must not be counted as a victory. PlayAgain only counts as Triumph if YouLost is not visible.
         resLost := AdvancedImageSearch(YouLostImg, w * 0.2, h * 0.2, w * 0.6, h * 0.7)
 
-        if (resTriumph2.status == "success" && resTriumph2.score > 0.7) {
+        if (resLost.status == "success" && resLost.score > 0.7) {
             matchEnded := A_TickCount
             CloseMain()
+            try LossRestartRecord(StateFile, SettingsFile, "Loss")
             Sleep 1300
-            try SendInfo("Triumph", matchEnded)
+            try SendInfo("Loss", matchEnded)
             BatchFinishMatch(SettingsFile, StateFile)
             RestartMain()
             ExitApp()
         }
-        
-        if (resLost.status == "success" && resLost.score > 0.7) {
+
+        Sleep 200
+        resTriumph2 := AdvancedImageSearch(TriumphImg2, w * 0.2, h * 0.2, w * 0.6, h * 0.7)
+
+        if (resTriumph2.status == "success" && resTriumph2.score > 0.7) {
+            ; Play Again can appear before YouLost reaches 0.7 (animation): second look before declaring the victory.
+            Sleep 300
+            resLost2 := AdvancedImageSearch(YouLostImg, w * 0.2, h * 0.2, w * 0.6, h * 0.7)
+            if (resLost2.status == "success" && resLost2.score > 0.7) {
+                matchEnded := A_TickCount
+                CloseMain()
+                try LossRestartRecord(StateFile, SettingsFile, "Loss")
+                Sleep 1300
+                try SendInfo("Loss", matchEnded)
+                BatchFinishMatch(SettingsFile, StateFile)
+                RestartMain()
+                ExitApp()
+            }
+
+            ; Play Again alone (without YouLost) does not prove the victory: triumph.png is checked once. If it shows up, it is Triumph
+            ; as usual. If not, the result is ambiguous: the loss streak is neither incremented nor reset ("Unknown").
+            ; The statistics (SendInfo "Triumph") and the shutdown stay the same; only the streak is left neutral.
+            resTriumph3 := AdvancedImageSearch(TriumphImg1, w * 0.2, h * 0.2, w * 0.6, h * 0.7)
+            triumphSeen := (resTriumph3.status == "success" && resTriumph3.score > 0.7)
+
             matchEnded := A_TickCount
             CloseMain()
+            if triumphSeen {
+                try LossRestartRecord(StateFile, SettingsFile, "Triumph")
+            } else {
+                try LossRestartRecord(StateFile, SettingsFile, "Unknown")
+                try MacroLogWrite("Watchdog: Play Again without Triumph or YouLost; the loss streak is left untouched")
+            }
             Sleep 1300
-            try SendInfo("Loss", matchEnded)
+            try SendInfo("Triumph", matchEnded)
             BatchFinishMatch(SettingsFile, StateFile)
             RestartMain()
             ExitApp()
@@ -211,7 +285,9 @@ SendInfo(matchResult, matchEnded) {
     }
 
     mentionID := WebhookMentionSettings(SettingsFile)
+    pingFlags := PingSettingsRead(SettingsFile)
     mapName := "Unknown"
+    wrongMapLine := ""
     timeInSeconds := 0
     ocrTarget := ""
     coinVal := 0
@@ -236,8 +312,12 @@ SendInfo(matchResult, matchEnded) {
             timeCompleted .= minutes "m "
         timeCompleted .= seconds "s"
     } else {
-        if mentionID != "" && WebhookEnabled && WebhookLink != ""
+        ; Without a start time the streak is not counted: only the win and loss flags mention.
+        if mentionID != "" && WebhookEnabled && WebhookLink != "" && PingDecide(matchResult = "Triumph" ? "win" : "loss", pingFlags, 0).mention
             SendScreenshot(0, matchResult = "Triumph" ? "Match won." : "Match lost.", matchResult = "Triumph" ? 3066993 : 12434877, 0, mentionID)
+        ; A victory without a start time still ends the streak; defeats are not counted here.
+        if (matchResult = "Triumph")
+            PingLossStreakReset(StateFile)
         return
     }
 
@@ -294,30 +374,35 @@ SendInfo(matchResult, matchEnded) {
         mapName := "Unknown"
 
         mapList := [
-        "Abandoned City", "Area 52", "Autumn Falling", 
+        "Abandoned City", "Abyssal Trench", "Area 52", "Atlas Colosseum", "Autumn Falling", 
         "Badlands II", "Black Spot Exchange", "Candy Valley", "Cataclysm", "Chess Board", 
         "Construction Crazy", "Coral Deep", "Crossroads", "Crystal Cave", 
         "Cyber City", "Dead Ahead", "Derelict Outpost", "Deserted Village", "Dusty Bridges", 
         "Enchanted Forest", "Farm Lands", "Forest Camp", "Forgetten Docks", "Four Seasons", 
-        "Fungi Island", "Grass Isle", "Simplicity", "Happy Home of Robloxia", "Harbor", "Honey Valley", 
+        "Fungi Island", "Gilded Path", "Grass Isle", "Simplicity", "Happy Home of Robloxia", "Harbor", "Honey Valley", 
         "Hot Spot", "Iceville", "Infernal Abyss", "Lay By", "Lighthaos", "Marshlands", "Mason Arch", "Medieval Times", "Meltdown", 
         "Midnight Issue", "Moon Base", "Musaceae Kingdom", "Necropolis", "Nether", "Night Station", 
         "Northern Lights", "Outskirts Commune", "Pier Pressure", "Pizza Party", "Polluted Wasteland II", 
         "Portland", "Retro Crossroads", "Retro Lighthouse", "Retro Rocket Arena", "Retro Stained Temple", 
         "Retro The Heights", "Retro Zone", "Rocket Arena", "Ruby Escort", "Sacred Mountains", 
-        "Sky Islands", "Space City", "Spring Fever", "Stained Temple", "Sugar Rush", 
+        "Sky Islands", "Space City", "Spring Fever", "Stained Temple", "Sugar Rush", "Summer Castle", 
         "The Heavens", "The Heights", "Toyboard", "Tropical Industries", "Tropical Isles", "U-Turn", 
         "Unknown Garden", "Winter Abyss", "Winter Bridges", "Winter Stronghold", "Wrecked Battlefield", 
         "Wrecked Battlefield II", "Wretched Front"
     ]
 
-        for currentMap in mapList {
-            if InStr(ocrInfo, currentMap) {
-                mapName := currentMap
-                break
-            }
-        }
+        ; Longest names first: "Crossroads" must not win over "Retro Crossroads" (see lib\MapMatch.ahk).
+        matchedMap := MapMatchFromText(ocrInfo, mapList)
+        if (matchedMap != "")
+            mapName := matchedMap
 
+        ; Wrong-map warning (log and webhook line only): the macro stored the map it queued in [Earnings] Map when the match
+        ; started (PlayStrategy). Empty or "Unknown" on either side = nothing to compare.
+        expectedMap := Trim(IniRead(StateFile, "Earnings", "Map", ""))
+        if (MapMismatch(mapName, expectedMap)) {
+            try MacroLogWrite("Watchdog: wrong map: the results screen shows " mapName ", the macro expected " expectedMap)
+            wrongMapLine := "Expected map: **" expectedMap "** (a different map was played)`n"
+        }
     }
 
     totalTriumphs := IniRead(StateFile, "State", "TotalTriumphs", 0)
@@ -330,6 +415,11 @@ SendInfo(matchResult, matchEnded) {
         totalLosses += 1
         IniWrite(totalLosses, StateFile, "State", "TotalLosses")
     }
+    ; Loss streak persisted in state.ini: a victory resets it. Decides whether this result mentions.
+    lossStreak := PingLossStreakUpdate(StateFile, matchResult = "Triumph")
+    pingDecision := PingDecide(matchResult = "Triumph" ? "win" : "loss", pingFlags, lossStreak)
+    if !pingDecision.mention
+        mentionID := ""
     
     savedCoins := IniRead(StateFile, "State", "Coins", 0)
     savedGems := IniRead(StateFile, "State", "Gems", 0)
@@ -408,21 +498,25 @@ SendInfo(matchResult, matchEnded) {
     if (SendCurrenciesEnabled = "1" || BatchGoal(SettingsFile, StateFile)) {
         description .= "`n"
         description .= "Map: **" mapName "**  Time Completed: **" timeCompleted "**`n"
+        description .= wrongMapLine
         description .= (entry.Has("playerXP") ? "+" expVal " XP (+" totalExp ")" : "XP unreadable") "`n"
         description .= (entry.Has("coins") ? "+" coinVal " Coins (+" totalCoins ")" : "Coins unreadable")
             . "  " (entry.Has("gems") ? "+" gemVal " Gems (+" totalGems ")" : "Gems unreadable") "`n"
         description .= "-# Total Matches: " totalMatches ", wins: " totalTriumphs ", losses: " totalLosses ", W/R: " winrate "%, W/L ratio: " wlRatioStr ", " coinsPerHour " coins/h, " gemsPerHour " gems/h, " expPerHour " exp/h, avg. time: " avgTimeStr
     }
 
+    if (pingDecision.streakHit)
+        description .= "`n-# Loss Streak: " lossStreak
+
     if (WebhookEnabled && WebhookLink != "") {
-        pBitmap := Gdip_BitmapFromScreen()
+        pBitmap := RobloxCaptureBitmap()
         if (pBitmap > 0) {
             SendScreenshot(pBitmap, description, color, WebhookTriumphScreenshots, mentionID)
             If IsSet(pBitmapInfo){
                 Gdip_DisposeImage(pBitmapInfo)
             }
             Gdip_DisposeImage(pBitmap)
-        } else if mentionID != ""
+        } else
             SendScreenshot(0, description, color, 0, mentionID)
     }
     if (WebhookLink = WebhookLink2) {
@@ -488,18 +582,27 @@ TakeRandomScreenshot() {
     if (WebhookLink = WebhookLink2)
         WebhookLink := IniRead(SettingsFile, "Webhook", "Link", "")
     
-    pBitmap := Gdip_BitmapFromScreen()
+    pBitmap := RobloxCaptureBitmap()
     if (pBitmap > 0) {
         SendScreenshot(pBitmap, "Automatic screenshot", 3447003)
         Gdip_DisposeImage(pBitmap)
-    }
+    } else
+        MacroLogWrite("Watchdog: automatic screenshot skipped, there is no Roblox window")
     
     screenshotDelay := Random(180000, 360000)
     SetTimer(TakeRandomScreenshot, screenshotDelay)
 }
 
-SendScreenshot(pBitmap := Gdip_BitmapFromScreen(), description := "", color := 12434877, screenshot := WebhookScreenshots, mentionID := "") {
+SendScreenshot(pBitmap?, description := "", color := 12434877, screenshot := WebhookScreenshots, mentionID := "") {
     global WebhookLink
+
+    if !IsSet(pBitmap) {
+        pBitmap := RobloxCaptureBitmap()
+        if !pBitmap {
+            MacroLogWrite("Watchdog: no Roblox window, notice sent without an image")
+            screenshot := 0
+        }
+    }
 
     escapedDescription := StrReplace(description, "\", "\\")
     escapedDescription := StrReplace(escapedDescription, '"', '\"')
@@ -604,34 +707,179 @@ CreateFormData(&retData, &contentType, fields) {
     contentType := "multipart/form-data; boundary=----------------------------" boundary
 }
 
-CloseMain() {
-    global MainPID, SettingsFile
-    
-    try ProcessClose(MainPID)
+; "Roblox Crash" only counts if the window belongs to a Roblox process (not a browser tab).
+RobloxCrashWindowShown() {
+    try {
+        for hwnd in WinGetList("Roblox Crash") {
+            if RobloxShouldKill(WinGetProcessName("ahk_id " hwnd))
+                return true
+        }
+    }
+    return false
+}
 
-    wmi := ComObjGet("winmgmts:")
-    query := "SELECT * FROM Win32_Process WHERE Name = 'AutoHotkey.exe' OR Name = 'AutoHotkeyU64.exe' OR Name = 'AutoHotkeyU32.exe' OR Name = 'AutoHotkey64.exe' OR Name = 'AutoHotkey32.exe'"
-    for process in wmi.ExecQuery(query) {
-        cmd := process.CommandLine
-        if (InStr(cmd, "Main.ahk")) {
-            try ProcessClose(process.ProcessId)
+; Closes this project's Main: the received PID and the AutoHotkey processes running this Main.ahk.
+StopMain() {
+    global MainPID
+
+    ; Orderly shutdown: Main releases the keys and exits with ExitApp (keeps the state). If it is still alive after 2 s, it is force-closed.
+    prevHidden := A_DetectHiddenWindows
+    DetectHiddenWindows(true)
+    try {
+        PostMessage(DllCall("RegisterWindowMessage", "Str", "UltimateMacro_SafeExit", "UInt"), 0, 0, , "ahk_pid " MainPID " ahk_class AutoHotkey")
+        ProcessWaitClose(MainPID, 2)
+    }
+    DetectHiddenWindows(prevHidden)
+    if ProcessExist(MainPID)
+        try ProcessClose(MainPID)
+
+    mainScript := A_WorkingDir "\Main.ahk"
+    try {
+        wmi := ComObjGet("winmgmts:")
+        query := "SELECT * FROM Win32_Process WHERE Name = 'AutoHotkey.exe' OR Name = 'AutoHotkeyU64.exe' OR Name = 'AutoHotkeyU32.exe' OR Name = 'AutoHotkey64.exe' OR Name = 'AutoHotkey32.exe'"
+        for process in wmi.ExecQuery(query) {
+            try cmd := process.CommandLine
+            catch
+                continue
+            if (AhkCmdLineIsScript(cmd, mainScript)) {
+                try ProcessClose(process.ProcessId)
+            }
         }
     }
 }
 
-RestartMain() {
-    global MainPID, SettingsFile
+CloseMain() {
+    StopMain()
+}
 
-    try ProcessClose(MainPID)
+; true if Main has been in a pre-match phase longer than its limit. Reads Phase before PhaseAt (see PhaseSet).
+WatchdogPhaseStuck(&phase) {
+    global StateFile
+    phase := IniRead(StateFile, "State", "Phase", "")
+    phaseAt := IniRead(StateFile, "State", "PhaseAt", "")
+    return PhaseIsStuck(phase, phaseAt, A_NowUTC, PhaseLobbyLimits())
+}
 
-    wmi := ComObjGet("winmgmts:")
-    query := "SELECT * FROM Win32_Process WHERE Name = 'AutoHotkey.exe' OR Name = 'AutoHotkeyU64.exe' OR Name = 'AutoHotkeyU32.exe' OR Name = 'AutoHotkey64.exe' OR Name = 'AutoHotkey32.exe'"
-    for process in wmi.ExecQuery(query) {
-        cmd := process.CommandLine
-        if (InStr(cmd, "Main.ahk")) {
-            try ProcessClose(process.ProcessId)
+; true if Main is in "launch" within its deadline: Roblox being absent is normal and nothing is done.
+WatchdogDefersToMain() {
+    global StateFile
+    phase := IniRead(StateFile, "State", "Phase", "")
+    phaseAt := IniRead(StateFile, "State", "PhaseAt", "")
+    return PhaseDefersToMain(phase, phaseAt, A_NowUTC, PhaseLobbyLimits())
+}
+
+; Reads the center of the Roblox window via OCR and returns the error dialog reason ("" if there is none).
+; Only captures if the pixels belong to Roblox: the capture uses screen coordinates and, if another window
+; covers Roblox (even just a corner of the crop) or it is minimized, foreign pixels would be captured. That is why
+; nine points are checked: a 3x3 grid over the crop (corners, side midpoints and center; the
+; extremes sit 2 px inward). Roblox does not need to be active. Always frees the bitmap.
+WatchdogErrorDialogCheck() {
+    static noLangLogged := false
+    rect := RobloxCaptureRect()
+    if (rect = "")
+        return ""
+    parts := StrSplit(rect, "|")
+    ; Crop: the central 50 %, from 25 % to 75 % of width and height (screen coordinates).
+    x := Integer(parts[1]) + Round(Integer(parts[3]) * 0.25)
+    y := Integer(parts[2]) + Round(Integer(parts[4]) * 0.25)
+    w := Round(Integer(parts[3]) * 0.5)
+    h := Round(Integer(parts[4]) * 0.5)
+    if (w < 1 || h < 1)
+        return ""
+
+    ; The nine points of the crop's 3x3 grid must belong to the Roblox window
+    ; (on UWP, to its top-level window).
+    robloxTop := RobloxTopHwnd()
+    if (!robloxTop)
+        return ""
+    points := [[x + 2, y + 2], [x + w // 2, y + 2], [x + w - 3, y + 2]
+             , [x + 2, y + h // 2], [x + w // 2, y + h // 2], [x + w - 3, y + h // 2]
+             , [x + 2, y + h - 3], [x + w // 2, y + h - 3], [x + w - 3, y + h - 3]]
+    for pt in points {
+        px := pt[1]
+        py := pt[2]
+        hit := DllCall("WindowFromPoint", "Int64", (py << 32) | (px & 0xFFFFFFFF), "Ptr")
+        if (!hit)
+            return ""
+        if (DllCall("GetAncestor", "Ptr", hit, "UInt", 2, "Ptr") != robloxTop)
+            return ""
+    }
+
+    ; OCR language: the first one starting with "en"; if none, the first available (the dialog usually appears
+    ; in the system language and the error code pattern also recognizes Spanish).
+    lang := ""
+    firstLang := ""
+    for availableLang in StrSplit(OCR.GetAvailableLanguages(), "`n", "`r") {
+        if (availableLang = "")
+            continue
+        if (firstLang = "")
+            firstLang := availableLang
+        if (SubStr(availableLang, 1, 2) = "en") {
+            lang := availableLang
+            break
         }
     }
+    if (lang = "")
+        lang := firstLang
+    if (lang = "") {
+        if !noLangLogged {
+            noLangLogged := true
+            try MacroLogWrite("Watchdog: no OCR languages installed, Roblox error dialogs will not be detected")
+        }
+        return ""
+    }
+    if (SubStr(lang, 1, 2) != "en" && !noLangLogged) {
+        noLangLogged := true
+        try MacroLogWrite("Watchdog: no English OCR language; using " lang " to detect Roblox error dialogs")
+    }
+
+    bitmap := Gdip_BitmapFromScreen(x "|" y "|" w "|" h)
+    if !(bitmap > 0)
+        return ""
+    text := ""
+    try {
+        text := OCR.FromBitmap(bitmap, {lang: lang, scale: 1.5}).Text
+    } catch {
+        text := ""
+    } finally {
+        Gdip_DisposeImage(bitmap)
+    }
+    return RobloxErrorDialogReason(text)
+}
+
+; Restart on anomaly (Roblox missing, crash, disconnection): before the match it counts as a lobby failure;
+; in match or with no phase it stays as usual. Never returns: ends in RestartMain or ExitApp.
+WatchdogRestart(reason) {
+    global StateFile
+    phase := IniRead(StateFile, "State", "Phase", "")
+    if PhaseLobbyLimits().Has(phase)
+        WatchdogLobbyFail(reason)
+    RestartMain()
+}
+
+; Lobby failure seen from the watchdog: counts against the same budget as Main's LobbyFail.
+; "retry" restarts Main; "stop" closes it, leaves Running=0 and the notice, and relaunches Main idle. Never returns.
+WatchdogLobbyFail(reason) {
+    global StateFile
+    MacroLogWrite("Watchdog: lobby failure: " reason)
+    if (LobbyFailRegister(StateFile) = "retry") {
+        ; Main is closed before clearing the phase, so it does not rewrite it.
+        StopMain()
+        PhaseClear(StateFile)
+        RestartMain()
+    }
+    StopMain()
+    try IniWrite(0, StateFile, "State", "Running")
+    try IniWrite("could not get past the lobby after 3 attempts (" reason ")", StateFile, "State", "StopReason")
+    LobbyFailReset(StateFile)
+    PhaseClear(StateFile)
+    RestartMain()
+}
+
+RestartMain() {
+    global SettingsFile
+
+    StopMain()
     WebhookLink := IniRead(SettingsFile, "Webhook", "Link", "")
     tempWebhook := IniRead(SettingsFile, "Webhook", "Enabled", "OFF")
     WebhookEnabled := (tempWebhook = "1") ? true : false

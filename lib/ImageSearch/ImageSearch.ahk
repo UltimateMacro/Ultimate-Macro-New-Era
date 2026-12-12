@@ -11,6 +11,7 @@ AdvImageSearch(templatePath, ax := 0, ay := 0, aw := 0, ah := 0, minScale := 0.0
     static hModule := 0
     static isInitialized := false
     static useFallback := false
+    static gdipToken := 0
 
     if (!isInitialized) {
         SplitPath(A_LineFile, , &dir)
@@ -42,10 +43,16 @@ AdvImageSearch(templatePath, ax := 0, ay := 0, aw := 0, ah := 0, minScale := 0.0
         isInitialized := true
     }
 
-    if !WinExist("ahk_exe RobloxPlayerBeta.exe")
+    if !(hwnd := GetRobloxHWND())
         return {status: "error", message: "Roblox window not found", score: 0}
 
-    WinGetClientPos(&xC, &yC, &widthC, &heightC, "ahk_exe RobloxPlayerBeta.exe")
+    try
+        WinGetClientPos(&xC, &yC, &widthC, &heightC, "ahk_id " hwnd)
+    catch
+        return {status: "error", message: "Roblox window not found", score: 0}
+
+    if (widthC <= 0 || heightC <= 0)
+        return {status: "error", message: "Roblox window has no client area", score: 0}
 
     baseScale := heightC / 1009
 
@@ -127,28 +134,32 @@ AdvImageSearch(templatePath, ax := 0, ay := 0, aw := 0, ah := 0, minScale := 0.0
     
     ; GDI+ Fallback
     if (useFallback) {
-        pToken := Gdip_Startup()
-        if (!pToken)
-            return {status: "error", message: "GDI+ failed to start", score: 0}
+        ; Only one GDI+ startup per process (the system releases it on exit).
+        if (!gdipToken) {
+            try gdipToken := Gdip_Startup()
+            if (!gdipToken)
+                return {status: "error", message: "GDI+ failed to start", score: 0}
+        }
 
-        getRobloxPos(&xC, &yC, &widthC, &heightC)
-            
+        ; xC,yC are the real origin of the client on screen (they can be negative).
         pBitmapHaystack := Gdip_BitmapFromScreen(xC "|" yC "|" widthC "|" heightC)
         pBitmapTemplate := Gdip_CreateBitmapFromFile(templatePath)
         
-        if (!pBitmapHaystack || !pBitmapTemplate) {
-            Gdip_DisposeImage(pBitmapHaystack)
-            Gdip_DisposeImage(pBitmapTemplate)
-            Gdip_Shutdown(pToken)
+        if (pBitmapHaystack < 1 || !pBitmapTemplate) {
+            if (pBitmapHaystack >= 1)
+                Gdip_DisposeImage(pBitmapHaystack)
+            if (pBitmapTemplate)
+                Gdip_DisposeImage(pBitmapTemplate)
             return {status: "error", message: "GDI+ failed to load images", score: 0}
         }
         
         Gdip_GetImageDimensions(pBitmapTemplate, &tW, &tH)
         
-        searchX1 := ax
-        searchY1 := ay
-        searchX2 := (aw == 0) ? widthC : (ax + aw)
-        searchY2 := (ah == 0) ? heightC : (ay + ah)
+        region := ImgClampRegion(ax, ay, aw, ah, widthC, heightC)
+        searchX1 := region.x1
+        searchY1 := region.y1
+        searchX2 := region.x2
+        searchY2 := region.y2
         
         bestResult := {
             status: "error", 
@@ -157,7 +168,7 @@ AdvImageSearch(templatePath, ax := 0, ay := 0, aw := 0, ah := 0, minScale := 0.0
         }
         outputList := ""
         
-        result := Gdip_ImageSearch(
+        result := !region.valid ? 0 : Gdip_ImageSearch(
             pBitmapHaystack, 
             pBitmapTemplate, 
             &outputList, 
@@ -179,8 +190,8 @@ AdvImageSearch(templatePath, ax := 0, ay := 0, aw := 0, ah := 0, minScale := 0.0
             bestResult := {
                 status: "success",
                 score: 1.0,
-                x: Integer(xC + centerX),
-                y: Integer(yC + centerY),
+                x: Integer(centerX),
+                y: Integer(centerY),
                 w: Integer(tW),
                 h: Integer(tH),
                 scale: 1.0,
@@ -190,10 +201,19 @@ AdvImageSearch(templatePath, ax := 0, ay := 0, aw := 0, ah := 0, minScale := 0.0
         
         Gdip_DisposeImage(pBitmapHaystack)
         Gdip_DisposeImage(pBitmapTemplate)
-        Gdip_Shutdown(pToken)
         
         return bestResult
     }
     
     return {status: "error", message: "Unknown error occurred", score: 0}
+}
+
+; Pure: clips the search region (ax,ay,aw,ah; aw/ah = 0 means up to the edge) to the widthC x heightC client.
+; valid = false if the clipped region ends up empty.
+ImgClampRegion(ax, ay, aw, ah, widthC, heightC) {
+    x1 := Max(ax, 0)
+    y1 := Max(ay, 0)
+    x2 := Min((aw == 0) ? widthC : (ax + aw), widthC)
+    y2 := Min((ah == 0) ? heightC : (ay + ah), heightC)
+    return {x1: x1, y1: y1, x2: x2, y2: y2, valid: (x2 > x1 && y2 > y1)}
 }

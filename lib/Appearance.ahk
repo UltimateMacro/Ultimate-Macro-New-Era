@@ -122,7 +122,7 @@ class MacroAppearance {
                 throw Error("Increase the contrast between " pair[1] " and " pair[3] ".")
         }
         for page, config in theme.Get("wallpapers", Map()) {
-            if !(page ~= "^(global|Tab1|Farming|Tab2|Tab3|Tab4|Tab5|Tab7)$")
+            if !(page ~= "^(global|Tab1|Farming|Tab2|Tab3|Tab4|Tab5|Tab6|Tab7)$")
                 continue
             this.ValidateWallpaper(config, root)
         }
@@ -287,7 +287,7 @@ class MacroAppearance {
     static Wording() {
         global TabCtrl, FarmPicker
         for index, source in this.baseTabs {
-            key := ["tab.main", "tab.farming", "tab.record", "tab.party", "tab.discord", "tab.settings", "tab.credits"][index]
+            key := ["tab.main", "tab.farming", "tab.record", "tab.party", "tab.discord", "tab.settings", "tab.setup", "tab.credits"][index]
             value := this.Text(key, "")
             ctrl := TabCtrl[index]
             ctrl.Text := Type(value) = "String" && StrLen(value) <= 40 && Trim(value) != ""

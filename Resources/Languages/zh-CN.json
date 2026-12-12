@@ -270,11 +270,11 @@
     "You are:": "",
     "Your screen resolution is not 1920x1080.\nThe recording system is highly recommended for 1920x1080. Do you want to continue?": "",
     "[SCREEN AND SYSTEM SETTINGS]\n\" .\n        \"- Screen Resolution: Works strictly in 1920x1080.\n\" .\n        \"- Windows Scale: Must be set to 100%.\n\" .\n        \"- Taskbar: Must be visible.\n\n\" .\n        \"[ROBLOX AND GAME SETTINGS]\n\" .\n        \"- UI Scale: Set to Large.\n\" .\n        \"- Screen Shake: Must be DISABLED.\n\" .\n        \"- Roblox Chat: Close the chat before starting the macro.\n\" .\n        \"- Set 'Prefer Vertical Upgrades' to Disabled.\n\" .\n        \"- Fonts: Do not use custom fonts.\n\n\" .\n        \"[COMMANDER ISSUES]\n\" .\n        \"- Auto Chain: Enter 'Commander1', 'Commander2', etc., when placing them.": "",
-    "bottom:": "",
-    "cancel:": "",
+    "Bottom:": "",
+    "Cancel:": "",
     "made by {creator} & developers": "",
     "r": "",
     "seconds": "",
-    "upgrade:": ""
+    "Upgrade:": ""
   }
 }

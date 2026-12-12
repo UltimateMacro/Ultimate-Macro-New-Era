@@ -219,7 +219,7 @@ FarmingPresetSyncControls() {
     ; Main updates the rotation controls when opened.
     RotateStrategies := RotateStrategiesCtrl.Value
     TimeScaleMode := IniRead(SettingsFile, "Options", "TimeScaleMode", "OFF")
-    TimeScaleModeCtrl.Choose(LocalizationTimeScaleIndex(TimeScaleMode))
+    TimeScaleSyncControls(TimeScaleMode)
     TimeScaleMultiplier := TimeScaleMode = "2x" ? 2 : TimeScaleMode = "1.5x" ? 1.5 : 1
     UseTimeScale := TimeScaleMultiplier != 1
     FarmingLoad()

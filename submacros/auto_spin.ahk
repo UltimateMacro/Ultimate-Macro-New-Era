@@ -1,5 +1,7 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
+; The shared libs name controls that only exist in Main.ahk; they are not used here.
+#Warn VarUnset, Off
 
 #Include %A_LineFile%/../../lib/JSON.ahk
 #Include %A_LineFile%/../../lib/EarningsLog.ahk

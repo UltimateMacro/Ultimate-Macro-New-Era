@@ -1,0 +1,210 @@
+/* Action map: how spatial actions are drawn over the map (see action-map.js).
+   Colors come only from variables defined by the theme:
+   --act-clone, --act-move, --act-patrol, --act-click  one per action type
+   --act-halo  outline that separates symbols and lines from the map art
+   --act-ink   text and glyphs drawn on top of a type color
+   plus the general --text, --warn, --accent and --font.
+   Shape carries the type too: dashed square = clone, circle + arrow = move, diamond = patrol, crosshair = click,
+   hexagon = any other action. Sizes are in screen px (the script counter-scales them), so they stay the same at any zoom. */
+
+.am-root {
+  pointer-events: none;
+  font-family: var(--font);
+}
+
+.am-clone { --c: var(--act-clone); }
+.am-move { --c: var(--act-move); }
+.am-patrol { --c: var(--act-patrol); }
+.am-click { --c: var(--act-click); }
+.am-generic { --c: var(--act-patrol); }
+
+.am-off,
+.am-hidden {
+  display: none;
+}
+
+/* Lines are in map units; their width is in screen px. The halo goes under the colored line. */
+.am-link-halo,
+.am-link,
+.am-exec-halo,
+.am-exec {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.am-link-halo { stroke: var(--act-halo); stroke-width: 5px; }
+.am-link { stroke: var(--c); stroke-width: 2.5px; }
+.am-link[data-style='dot'] { stroke-dasharray: 1 6; stroke-width: 3px; }
+.am-link[data-style='dash'] { stroke-dasharray: 7 5; }
+.am-link[data-style='solid'] { stroke-dasharray: none; }
+.am-link-halo[data-style='dot'],
+.am-link-halo[data-style='dash'],
+.am-link-halo[data-style='solid'] { stroke-dasharray: none; }
+
+.am-head-halo { fill: var(--act-halo); stroke: var(--act-halo); stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.am-head { fill: var(--c); stroke: none; }
+
+/* Thin link from the Enforcer to the tower it moves. */
+.am-exec-halo { stroke: var(--act-halo); stroke-width: 3px; }
+.am-exec { stroke: var(--text); stroke-width: 1.25px; stroke-dasharray: 2 4; }
+
+.am-link-group,
+.am-item {
+  transition: opacity 0.12s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-link-group,
+  .am-item {
+    transition: none;
+  }
+}
+
+/* Symbols */
+.am-halo-shape {
+  fill: var(--act-halo);
+  stroke: var(--act-halo);
+  stroke-width: 6px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-shape {
+  fill: var(--c);
+  fill-opacity: 0.82;
+  stroke: var(--c);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-clone .am-shape { stroke-dasharray: 4 3; fill-opacity: 0.7; }
+.am-click .am-shape { fill: var(--act-halo); fill-opacity: 0.55; }
+
+.am-glyph,
+.am-cross {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-glyph { stroke: var(--act-ink); stroke-width: 2px; }
+.am-glyph-dot { fill: var(--act-ink); }
+
+.am-cross { stroke: var(--c); stroke-width: 3px; }
+
+.am-ink {
+  fill: var(--act-ink);
+  font: 700 12px/1 var(--font);
+  pointer-events: none;
+  user-select: none;
+}
+
+.am-portrait {
+  pointer-events: none;
+}
+
+/* x N badge (identical lines share one marker) and the warning triangle */
+.am-badge-bg {
+  fill: var(--c);
+  stroke: var(--act-halo);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-badge-text {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The triangle sits on the map image, not on the theme: it takes the map palette (fixed 3:1+ against the halo), not --warn, which light themes darken for text. */
+.am-warn-shape {
+  fill: var(--act-move);
+  stroke: var(--act-halo);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-warn-mark {
+  fill: none;
+  stroke: var(--act-halo);
+  stroke-width: 1.6px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Labels: a pill in the type color with ink text, outlined so it reads on any map. */
+.am-label-bg {
+  fill: var(--c);
+  stroke: var(--act-halo);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-label-group { pointer-events: none; }
+
+/* Hit target: transparent, 28 px. Overrides the older .action-handle look from spatial-actions.css. */
+.am-root .action-handle {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+  pointer-events: all;
+  outline: none;
+}
+
+.am-root .action-handle:hover {
+  fill: transparent;
+  stroke: var(--c);
+  stroke-opacity: 0.55;
+}
+
+.am-root .action-handle.selected {
+  fill: transparent;
+  stroke: transparent;
+}
+
+.am-root .action-handle.dragging {
+  cursor: grabbing;
+}
+
+/* Keyboard focus: accent ring with a halo under it, plus the stroke on the handle as a fallback. */
+.am-focus-ring { display: none; }
+.am-item:has(.action-handle:focus-visible) .am-focus-ring { display: inline; }
+.am-root .action-handle:focus-visible {
+  stroke: var(--accent);
+  stroke-opacity: 1;
+  stroke-width: 3px;
+}
+
+.am-ring-halo {
+  fill: none;
+  stroke: var(--act-halo);
+  stroke-width: 6px;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-ring-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.am-ring-dash { stroke-dasharray: 3 3; }
+
+/* Selection and emphasis */
+.am-dim { opacity: 0.4; }
+.am-label-group.am-dim { opacity: 0.6; }
+.am-dim:hover,
+.am-dim:focus-within { opacity: 1; }
+/* The label lives in another layer: it is shown in full while its marker is hovered or focused. */
+.am-label-group.am-hot { opacity: 1; }
+.am-related .am-shape { stroke-width: 3.5px; }
+.am-selected .am-shape { stroke: var(--accent); stroke-width: 3.5px; }
+.am-selected .am-link { stroke-width: 3.5px; }
+
+.am-focus-wrap { pointer-events: none; }

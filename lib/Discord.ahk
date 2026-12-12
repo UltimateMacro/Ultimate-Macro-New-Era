@@ -34,7 +34,7 @@ class Discord
 		return this.SendMessageAPI(postdata, contentType, channel)
 	}
 
-	static SendScreenshot(pBitmap := Gdip_BitmapFromScreen(), description := "", color := 12434877, channel := "", replyID := 0)
+	static SendScreenshot(pBitmap := RobloxCaptureBitmap(), description := "", color := 12434877, channel := "", replyID := 0)
 	{
 		global BotToken
 

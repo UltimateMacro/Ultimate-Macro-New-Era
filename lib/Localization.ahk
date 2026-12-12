@@ -152,9 +152,13 @@ LocalizationReplaceChoices(ctrl, choices, selected) {
 }
 
 LocalizationRefreshLists() {
-    global SwapUnitCtrl, TimeScaleModeCtrl, FarmPicker, FarmSectionIds, FarmInputs
-    LocalizationReplaceChoices(SwapUnitCtrl, [TranslateText("Runs"), TranslateText("Minutes")], SwapUnitCtrl.Value)
-    LocalizationReplaceChoices(TimeScaleModeCtrl, [TranslateText("OFF"), "1.5x", "2x"], TimeScaleModeCtrl.Value)
+    global SwapUnitCtrl, TimeScaleModeCtrl, TimeScaleMainCtrl, FarmPicker, FarmSectionIds, FarmInputs
+    if IsSet(SwapUnitCtrl)
+        LocalizationReplaceChoices(SwapUnitCtrl, [TranslateText("Runs"), TranslateText("Minutes")], SwapUnitCtrl.Value)
+    if IsSet(TimeScaleModeCtrl)
+        LocalizationReplaceChoices(TimeScaleModeCtrl, [TranslateText("OFF"), "1.5x", "2x"], TimeScaleModeCtrl.Value)
+    if IsSet(TimeScaleMainCtrl)
+        LocalizationReplaceChoices(TimeScaleMainCtrl, [TranslateText("OFF"), "1.5x", "2x"], TimeScaleMainCtrl.Value)
     if IsSet(FarmPicker) {
         selected := FarmPicker.Value
         sections := []

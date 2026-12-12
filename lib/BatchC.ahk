@@ -34,7 +34,7 @@ BatchReply(line, message) {
     command := StrLower(RegExReplace(line, "\s.*$"))
     titles := Map("help", "macro controls", "status", "towering defensively :)", "start", "Start macro",
         "stop", "Stop macro", "settings", "Macro settings", "timescale", "Timescale", "party", "Party setup", "vip", "VIP server", "strategy", "Strategies", "goal", "Farming goal", "loadout", "Saved loadouts",
-        "towerxp", "Tower XP farming", "prefix", "Command prefix", "screenshot", "Desktop screenshot", "logs", "Macro logs")
+        "towerxp", "Tower XP farming", "prefix", "Command prefix", "screenshot", "Roblox screenshot", "logs", "Macro logs")
     Discord.SendMessageAPI(BatchEmbed(titles.Get(command, "Macro controls"), message))
 }
 
@@ -210,10 +210,10 @@ BatchDispatch(line, msg, prefix) {
             }
             return "Choose one punctuation symbol, such as ! or ?."
         case "screenshot":
-            bitmap := Gdip_BitmapFromScreen(0)
-            if bitmap <= 0
-                return "Desktop capture failed."
-            try return BatchUpload("Desktop screenshot", "Desktop captured.", Map("name", "files[0]", "filename", "screenshot.png",
+            bitmap := RobloxCaptureBitmap()
+            if (bitmap = 0)
+                return "Roblox is not the active window (or was not found), nothing was captured."
+            try return BatchUpload("Roblox screenshot", "Roblox captured.", Map("name", "files[0]", "filename", "screenshot.png",
                 "content-type", "image/png", "pBitmap", bitmap), "screenshot.png") ? "" : "Could not send the screenshot to Discord."
             finally Gdip_DisposeImage(bitmap)
         case "logs":

@@ -1,0 +1,297 @@
+/* Ability keys panel (ability-keys.js). Theme tokens only (styles.css :root), so it follows the macro's theme.
+   Look: each ability is a row with a keycap on the right. An empty cap is dashed, a listening cap is filled with the
+   selection colour and says "Press a key...", so state is never colour alone. Built for a 340-420 px side panel. */
+
+.ak {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  font-family: var(--font);
+  color: var(--text);
+}
+
+.ak-intro {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ak-head {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* One line with an icon: the full explanation is in the title of each key field. */
+.ak-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--fs-1);
+  line-height: 1.4;
+}
+
+.ak-note::before,
+.ak-key.is-needed::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1.5 15 14H1zM7.2 6v4h1.6V6zm0 5v1.6h1.6V11z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1.5 15 14H1zM7.2 6v4h1.6V6zm0 5v1.6h1.6V11z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.ak-note[hidden],
+.ak-empty[hidden],
+.ak-list[hidden],
+.ak-status[hidden],
+.ak-row[hidden],
+.ak-macro[hidden] {
+  display: none;
+}
+
+.ak-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ak-list,
+.ak-reserved {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ak-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Flat rows separated by a line, like the step list. */
+.ak-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--s-3);
+  row-gap: var(--s-1);
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.ak-row:hover {
+  background: var(--ctl-hover);
+}
+
+.ak-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ak-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ak-meta {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The keycap: a bottom edge thicker than the others reads as a key you press. */
+.ak-key,
+.ak-fixed {
+  box-sizing: border-box;
+  min-width: 88px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--ctl-line);
+  border-bottom-width: 3px;
+  border-radius: var(--r-ctl);
+  background: var(--ctl);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.ak-key {
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease);
+}
+
+.ak-key:hover:not(:disabled) {
+  background: var(--ctl-hover);
+  border-color: var(--ctl-line-hover);
+}
+
+.ak-key.is-empty {
+  border-style: dashed;
+  border-bottom-width: 1px;
+  color: var(--muted);
+  font-family: var(--font);
+}
+
+/* It is also .is-empty: it goes after it to keep its colour. */
+.ak-key.is-needed {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  color: var(--warn);
+}
+
+.ak-key.is-listening {
+  border-style: solid;
+  border-color: var(--accent);
+  border-bottom-width: 1px;
+  background: var(--selected);
+  color: var(--on-selected);
+  font-family: var(--font);
+}
+
+.ak-key:disabled {
+  cursor: progress;
+  color: var(--disabled);
+}
+
+.ak-key:focus-visible {
+  outline: var(--ring) solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The macro owns this key: shown as a flat, non-interactive cap. */
+.ak-fixed {
+  border-style: dashed;
+  border-bottom-width: 1px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.ak-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.ak-status[data-kind='warn'] { color: var(--warn); }
+.ak-status[data-kind='error'] { color: var(--bad); }
+.ak-status[data-kind='ok'] { color: var(--ok); }
+
+/* Folded sections: plain text with a drawn chevron (no native triangle, no link colour). */
+.ak-more > summary,
+.ak-macro > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 28px;
+  box-sizing: border-box;
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ak-more > summary::-webkit-details-marker,
+.ak-macro > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ak-more > summary::before,
+.ak-macro > summary::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3l5 5-5 5' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3l5 5-5 5' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--ease);
+}
+
+.ak-more[open] > summary::before,
+.ak-macro[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.ak-more > summary:hover,
+.ak-macro > summary:hover {
+  background: var(--ctl-hover);
+}
+
+.ak-more > summary:focus-visible,
+.ak-macro > summary:focus-visible {
+  outline: var(--ring) solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-ctl);
+}
+
+.ak-search {
+  box-sizing: border-box;
+  width: 100%;
+  margin: var(--s-3) 0;
+  min-height: var(--h-ctl);
+  padding: 4px 12px;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-ctl);
+  background: var(--input);
+  color: var(--input-text);
+  font-family: var(--font);
+  font-size: 13px;
+}
+
+.ak-search:focus-visible {
+  outline: var(--ring) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ak-reserved {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin-top: var(--s-2);
+}
+
+.ak-reserved-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ak-cap {
+  min-width: 24px;
+  padding: 2px 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--ctl-line);
+  border-bottom-width: 2px;
+  border-radius: var(--r-ctl);
+  background: var(--ctl);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ak-key,
+  .ak-more > summary::before,
+  .ak-macro > summary::before { transition: none; }
+}

@@ -26,8 +26,8 @@ if (RegExMatch(A_ScriptDir, "i)\.(zip|rar)")) {
     ExitApp()
 }
 
-if WinExist("Ultimate Macro") {
-    WinClose("Ultimate Macro")
+if WinExist("Ultimate Macro ahk_class AutoHotkeyGUI") {
+    WinClose("Ultimate Macro ahk_class AutoHotkeyGUI")
 }
 
 if (A_PtrSize == 4) {
@@ -44,6 +44,7 @@ if (A_PtrSize == 4) {
 #Include lib\Localization.ahk
 #Include lib\Discord.ahk
 #Include lib\WebhookMentions.ahk
+#Include lib\WebhookPings.ahk
 #Include lib\TowerXP.ahk
 #Include lib\BatchProgress.ahk
 #Include lib\BatchB.ahk
@@ -59,16 +60,38 @@ if (A_PtrSize == 4) {
 #Include lib\SettingsPage.ahk
 #Include lib\DiscordPage.ahk
 #Include lib\RecordPage.ahk
+#Include lib\StrategyLabButton.ahk
+#Include lib\SafeExit.ahk
+#Include lib\LobbyGuard.ahk
+#Include lib\MapOptions.ahk
+#Include lib\Elevation.ahk
+#Include lib\LossRestart.ahk
+#Include lib\Timescale.ahk
+#Include lib\SpatialActionContract.ahk
+#Include lib\SpatialActions.ahk
+#Include lib\AbilityCatalog.ahk
+#Include lib\AbilityActions.ahk
+#Include lib\StratModifiers.ahk
+#Include lib\StratModifiersDialog.ahk
+#Include lib\WhatsNew.ahk
+#Include lib\EnvCheck.ahk
+#Include lib\SetupPage.ahk
+#Include lib\SetupFixDialog.ahk
+#Include lib\Diagnostics.ahk
+#Include lib\DiagnosticsUI.ahk
+#Include lib\ResetConfigDialog.ahk
 
-ver := "1.3.3c"
+ver := "1.3.3g"
 
 A_MaxHotkeysPerInterval := 9999
 
 pToken := Gdip_Startup()
 MacroAppearance.Load()
 global LocalizationAppearanceRefresh := (*) => MacroAppearance.Wording()
-global MacroClosing := false, MacroClosingManually := false
+global MacroClosing := false, MacroClosingManually := false, SafeExitByWatchdog := false
 OnExit(ShutdownMacro)
+; Orderly shutdown the watchdog requests before restarting Main (see SafeExitMessage).
+OnMessage(DllCall("RegisterWindowMessage", "Str", "UltimateMacro_SafeExit", "UInt"), SafeExitMessage)
 ; Dialogs use the themed MacroDialog from here on; earlier ones fall back to MsgBox.
 global MacroDialogReady := true
 
@@ -77,6 +100,8 @@ global SettingsFile := AppDataOpt "\Settings.tds"
 global BotSettings := AppDataOpt "\Discord-Bot-Settings.ini"
 global RecordingsDir := A_AppData "\Ultimate_Macro\Recordings"
 global StateFile := A_AppData "\Ultimate_Macro\state.ini"
+; Before any write: tells a real first launch from an update (see SetupWelcomeMaybe).
+global g_SettingsExistedAtLaunch := FileExist(SettingsFile) ? true : false
 try EarningsImportLegacy(StateFile)
 
 global StratsDir := A_WorkingDir "\Resources\Strats"
@@ -123,11 +148,17 @@ global UseRestartBtn := IniRead(SettingsFile, "Options", "UseRestartBtn", "1")
 global UsePlayAgainBtn := IniRead(SettingsFile, "Options", "UsePlayAgainBtn", "1")
 global RotateStrategies := IniRead(SettingsFile, "Options", "RotateStrategies", 0)
 global AutoEquip := IniRead(SettingsFile, "Options", "AutoEquip", 0)
+global ScrollDownForMap := OptionFlag(IniRead(SettingsFile, "Options", "MapScrollEnabled", 0), 0)
+global ScrollDownAmount := ClampScrollAmount(IniRead(SettingsFile, "Options", "MapScrollAmount", 5))
+global HardcoreMapSelection := OptionFlag(IniRead(SettingsFile, "Options", "HardcoreSlotMapSelection", 1), 1)
+global LossRestartEnabled := LossRestartSettings(SettingsFile).enabled
+global LossRestartAt := LossRestartSettings(SettingsFile).at
 global CheckTheMap := IniRead(SettingsFile, "Options", "CheckTheMap", 1)
 global UseNumbersForHotbar := IniRead(SettingsFile, "Options", "UseNumbers", 1)
 global UseHForUpgrade := IniRead(SettingsFile, "Options", "UseHotkeyForUpgrade", 1)
 global CollectPlaytimeRewards:= IniRead(SettingsFile, "Options", "CollectPlaytimeRewards", 1)
 global AutoCloseChat := IniRead(SettingsFile, "Options", "AutoCloseChat", 1)
+global TimescaleBoostAfterSteps := IniRead(SettingsFile, "Options", "TimescaleBoostAfterSteps", 0)
 global Strategy1Path := IniRead(SettingsFile, "Options", "Strategy1", "")
 global Strategy2Path := IniRead(SettingsFile, "Options", "Strategy2", "")
 global PartyMembers := IniRead(SettingsFile, "Multiplayer", "PartyMembers", "someone, someone...")
@@ -202,6 +233,8 @@ TimeScaleMode := IniRead(SettingsFile, "Options", "TimeScaleMode", "OFF")
 global DebugConsole := IniRead(SettingsFile, "Options", "DebugConsole", "1")
 
 global TimescaleActive := false
+; Step of the in-game speed selector during the match (see lib\Timescale.ahk); -1 = ticket not activated.
+global MatchTimescaleStep := -1
 
 if (TimeScaleMode = "1.5x") {
     UseTimeScale := true,  TimeScaleMultiplier := 1.5
@@ -212,6 +245,12 @@ if (TimeScaleMode = "1.5x") {
 }
 
 global UpgradeDelay := IniRead(SettingsFile, "Options", "UpgradeDelay", 200)
+; Longest stretch UpgradeTower waits without buying anything (waiting for money is normal; a maxed tower never turns green).
+global UpgradeStallMs := 600000
+; Longest a CloneTower / BrawlerReposition retry loop may keep retrying (cooldown, no cash, stunned) before giving up.
+; Same as UpgradeStallMs: cloning also waits for money.
+global TowerRetryLimitMs := 600000
+global ScrollDelay := ClampScrollDelay(IniRead(SettingsFile, "Options", "MapScrollDelay", 1000))
 
 global gamemap := "", difficulty := "", requiredTowers := ""
 global autoChain := "OFF", autoCaravan := "OFF", autoDropTheBeat := "OFF"
@@ -522,6 +561,21 @@ sX(baseX, Width := 1920) {
     if (Width == 0) 
         return baseX
 
+    ; A minimized window measures 0x0: restore it and measure again (about 5 s at most) instead of scaling by 0.
+    restoreUntil := A_TickCount + 5000
+    while ((currentWidth <= 0 || currentHeight <= 0) && A_TickCount < restoreUntil) {
+        ActivateRoblox()
+        hwnd := GetRobloxHWND()
+        if !hwnd
+            return
+        getRobloxPos(&pX, &pY, &currentWidth, &currentHeight, hwnd)
+        if (currentWidth <= 0 || currentHeight <= 0)
+            Sleep(100)
+    }
+    ; Still no size: return empty like "no window" so the caller never clicks at 0,0.
+    if (currentWidth <= 0 || currentHeight <= 0)
+        return
+
     if (Width == 1920 && StrategyHeight == 1090) {
         WinGetClientPos(&cX, , , , "ahk_id " hwnd)
         WinGetPos(&wX, , , , "ahk_id " hwnd)
@@ -540,6 +594,21 @@ sY(baseY, Height := 1090) {
     getRobloxPos(&pX, &pY, &currentWidth, &currentHeight, hwnd)
     if (Height == 0) 
         return baseY
+
+    ; A minimized window measures 0x0: restore it and measure again (about 5 s at most) instead of scaling by 0.
+    restoreUntil := A_TickCount + 5000
+    while ((currentWidth <= 0 || currentHeight <= 0) && A_TickCount < restoreUntil) {
+        ActivateRoblox()
+        hwnd := GetRobloxHWND()
+        if !hwnd
+            return
+        getRobloxPos(&pX, &pY, &currentWidth, &currentHeight, hwnd)
+        if (currentWidth <= 0 || currentHeight <= 0)
+            Sleep(100)
+    }
+    ; Still no size: return empty like "no window" so the caller never clicks at 0,0.
+    if (currentWidth <= 0 || currentHeight <= 0)
+        return
     
     if (Height == 1090) {
         WinGetClientPos(, &cY, , , "ahk_id " hwnd)
@@ -595,6 +664,12 @@ if (savedStartTime != 0)
     AutorunStartTime := Integer(savedStartTime)
 
 if (autoRun = 1 && autoStrat != "" && FileExist(autoStrat)) {
+    ; Unattended restart: no dialog, only a log line (see StartStrategy for the interactive check).
+    try {
+        autoElevation := RobloxElevationState()
+        if (ElevationShouldWarn(autoElevation, A_IsAdmin))
+            MacroLogWrite("Warning: Roblox runs as Administrator (" autoElevation ") but the macro does not. Windows will block the macro's clicks and keys.")
+    }
     LoadStrategyFile(autoStrat)
     RunningStrategy := true
     ActivateRoblox()
@@ -657,14 +732,14 @@ global DiscordBotTab := []
 global DiscordBotSettingsOpen := false
 ;==
 
-global TopPages := ["Tab1", "Farming", "Tab2", "Tab3", "Tab4", "Tab5", "Tab7"]
-global TopTabWidth := 92, TopTabPitch := 95
-tabNames := ["Main", "Farming", "Record", "(Beta) Party", "Discord", "Settings", "Credits"]
+global TopPages := ["Tab1", "Farming", "Tab2", "Tab3", "Tab4", "Tab5", "Tab6", "Tab7"]
+global TopTabWidth := 82, TopTabPitch := 85, TopTabX0 := 11
+tabNames := ["Main", "Farming", "Record", "(Beta) Party", "Discord", "Settings", "Setup", "Credits"]
 
 MacroAppearance.baseTabs := tabNames
 Loop tabNames.Length {
     i   := A_Index
-    xTab := 20 + (i-1) * TopTabPitch
+    xTab := TopTabX0 + (i-1) * TopTabPitch
     
     hBg := AppearanceAdd(MainGui, "Progress", "x" xTab " y43 w" TopTabWidth " h34 Hidden Background222222 Disabled")
     HoverTab.Push(hBg)
@@ -676,7 +751,7 @@ Loop tabNames.Length {
     SystemHwnds[t.Hwnd] := true 
 }
 
-global TabLine := AppearanceAdd(MainGui, "Progress", "x20 y75 w" TopTabWidth " h2 BackgroundFFFFFF", 0)
+global TabLine := AppearanceAdd(MainGui, "Progress", "x" TopTabX0 " y75 w" TopTabWidth " h2 BackgroundFFFFFF", 0)
 SystemHwnds[TabLine.Hwnd] := true 
 
 sysLine2 := AppearanceAdd(MainGui, "Progress", "x0 y77 w700 h1 Background222222", 0)
@@ -689,35 +764,41 @@ global Tab1_Section1 := AppearanceAdd(MainGui, "Text", "x30 y95  w200 h22",  "Cu
 global Tab1_Line1 := AppearanceAdd(MainGui, "Progress", "x30 y118 w640 h1  Background333333", 0)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA", "Segoe UI")
-global Tab1_Lbl1 := AppearanceAdd(MainGui, "Text", "x30 y130 w100 h20", "Strategy:")
+global Tab1_Lbl1 := AppearanceAdd(MainGui, "Text", "x30 y126 w76 h24 0x200", "Strategy:")
 AppearanceFont(MainGui, "s9 w400 c000000")
-global Strategy1Ctrl := AppearanceAdd(MainGui, "Edit", "x110 y127 w400 h22 vStrategy1", Strategy1Path)
+global Strategy1Ctrl := AppearanceAdd(MainGui, "Edit", "x110 y126 w400 h24 vStrategy1", Strategy1Path)
 Strategy1Ctrl.OnEvent("Change", SaveStrat1)
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global Tab1_Btn1 := AppearanceAdd(MainGui, "Text", "x515 y126 w70 h22 +Border +Border 0x200 Center", "Browse")
+global Tab1_Btn1 := AppearanceAdd(MainGui, "Text", "x515 y126 w60 h24 +Border 0x200 Center", "Browse")
 Tab1_Btn1.OnEvent("Click", SelectStrat1)
-global Tab1_Btn2 := AppearanceAdd(MainGui, "Text", "x590 y126 w70 h22 +Border +Border 0x200 Center", "Clear")
+global Tab1_BtnEdit := AppearanceAdd(MainGui, "Text", "x580 y126 w40 h24 +Border 0x200 Center", "Edit")
+Tab1_BtnEdit.OnEvent("Click", EditStrat1)
+global Tab1_Btn2 := AppearanceAdd(MainGui, "Text", "x625 y126 w45 h24 +Border 0x200 Center", "Clear")
 Tab1_Btn2.OnEvent("Click", ClearStrat1)
 
 HoverEffect.Push(Tab1_Btn1) 
+HoverEffect.Push(Tab1_BtnEdit)
 HoverEffect.Push(Tab1_Btn2) 
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global Tab1_Lbl2 := AppearanceAdd(MainGui, "Text", "x30 y160 w100 h20", "Strategy 2:")
+global Tab1_Lbl2 := AppearanceAdd(MainGui, "Text", "x30 y154 w76 h24 0x200", "Strategy 2:")
 AppearanceFont(MainGui, "s9 w400 c000000")
-global Strategy2Ctrl := AppearanceAdd(MainGui, "Edit", "x110 y157 w400 h22 vStrategy2", Strategy2Path)
+global Strategy2Ctrl := AppearanceAdd(MainGui, "Edit", "x110 y154 w400 h24 vStrategy2", Strategy2Path)
 Strategy2Ctrl.OnEvent("Change", SaveStrat2)
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global Tab1_Btn3 := AppearanceAdd(MainGui, "Text", "x515 y156 w70 h22 +Border +Border 0x200 Center", "Browse")
+global Tab1_Btn3 := AppearanceAdd(MainGui, "Text", "x515 y154 w60 h24 +Border 0x200 Center", "Browse")
 Tab1_Btn3.OnEvent("Click", SelectStrat2)
-global Tab1_Btn4 := AppearanceAdd(MainGui, "Text", "x590 y156 w70 h22 +Border +Border 0x200 Center", "Clear")
+global Tab1_BtnEdit2 := AppearanceAdd(MainGui, "Text", "x580 y154 w40 h24 +Border 0x200 Center", "Edit")
+Tab1_BtnEdit2.OnEvent("Click", EditStrat2)
+global Tab1_Btn4 := AppearanceAdd(MainGui, "Text", "x625 y154 w45 h24 +Border 0x200 Center", "Clear")
 Tab1_Btn4.OnEvent("Click", ClearStrat2)
 
 HoverEffect.Push(Tab1_Btn3) 
+HoverEffect.Push(Tab1_BtnEdit2)
 HoverEffect.Push(Tab1_Btn4) 
 
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global RotateStrategiesCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y190 w130 vRotateStrategies 0x200 Checked" RotateStrategies, "Strategy Rotation")
+global RotateStrategiesCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y190 w130 vRotateStrategies Checked" RotateStrategies, "Strategy Rotation")
 RotateStrategiesCtrl.OnEvent("Click", EnableStratRotation)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
@@ -741,8 +822,46 @@ SwapUnitCtrl.OnEvent("Change", (*) => (
 ))
 
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global AutoEquipCtrl := AppearanceAdd(MainGui, "Checkbox", "x376 y190 w150 vAutoEquip 0x200 Checked" AutoEquip, "Auto Equip Towers")
+global AutoEquipCtrl := AppearanceAdd(MainGui, "Checkbox", "x376 y190 w150 vAutoEquip Checked" AutoEquip, "Auto Equip Towers")
 AutoEquipCtrl.OnEvent("Click", EnableAutoEquip)
+
+; Second row of options; UpdateStratRotationControls moves it below the rotation row.
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
+global ScrollDownForMapCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y220 w160 vScrollDownForMap Checked" ScrollDownForMap, "Scroll Down for Map")
+ScrollDownForMapCtrl.OnEvent("Click", EnableScrollDownForMap)
+
+AppearanceFont(MainGui, "s9 w400 c000000")
+global ScrollDownAmountCtrl := AppearanceAdd(MainGui, "Edit", "x194 y216 w40 h22 +Border Number Limit2 Center vScrollDownAmount", ScrollDownAmount)
+ScrollDownAmountCtrl.OnEvent("Change", OnScrollDownAmountChange)
+ScrollDownAmountCtrl.OnEvent("LoseFocus", CommitScrollDownAmount)
+
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
+global HardcoreMapSelectionCtrl := AppearanceAdd(MainGui, "Checkbox", "x376 y220 w220 vHardcoreMapSelection Checked" HardcoreMapSelection, "Map selection for Hardcore")
+HardcoreMapSelectionCtrl.OnEvent("Click", EnableHardcoreMapSelection)
+
+; Third row: Timescale (same TimeScaleMode setting as Settings; SettingsPage keeps both controls in sync).
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
+global TimeScaleMainLbl := AppearanceAdd(MainGui, "Text", "x30 y248 w160 h20 0x200 BackgroundTrans", "Timescale:")
+AppearanceFont(MainGui, "s9 w400 c000000")
+global TimeScaleMainCtrl := AppearanceAdd(MainGui, "DropDownList", "+0x210 x194 y246 w80", [TranslateText("OFF"), "1.5x", "2x"])
+TimeScaleMainCtrl.Choose(LocalizationTimeScaleIndex(TimeScaleMode))
+
+; Strategy 1 .strat modifiers: button (opens the window) and summary in the right column.
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
+global StratModBtn := AppearanceDarkButton(MainGui, "x376 y244 w100 h22", "Modifiers…")
+StratModBtn.OnEvent("Click", StratModOpen)
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
+global StratModSummaryCtrl := AppearanceAdd(MainGui, "Text", "x482 y246 w188 h20 0x200 BackgroundTrans", "None")
+
+; Fourth row: Restart on Loss Streak (checkbox and consecutive-loss threshold); UpdateStratRotationControls moves it.
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
+global LossRestartCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y276 w160 vLossRestartEnabled Checked" LossRestartEnabled, "Restart on Loss Streak")
+LossRestartCtrl.OnEvent("Click", EnableLossRestart)
+
+AppearanceFont(MainGui, "s9 w400 c000000")
+global LossRestartAtCtrl := AppearanceAdd(MainGui, "Edit", "x194 y272 w40 h22 +Border Number Limit2 Center vLossRestartAt", LossRestartAt)
+LossRestartAtCtrl.OnEvent("Change", OnLossRestartAtChange)
+LossRestartAtCtrl.OnEvent("LoseFocus", CommitLossRestartAt)
 
 AppearanceFont(MainGui, "s10 w400 c3A86FF", "Segoe UI")
 global Tab1_Section2 := AppearanceAdd(MainGui, "Text", "x30 y225 h22", "Community Strategies")
@@ -992,18 +1111,18 @@ AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab2_Lbl1 := AppearanceAdd(MainGui, "Text", "x30 y109 w80 h20 Hidden", "Map:")
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
 global RecMapsD := AppearanceAdd(MainGui, "DropDownList", "+0x210 x80 y106 w220 Hidden vRecMaps", [ ; WARNING: These are all the supported maps for this macro. If a map is not listed here, it is unsupported
-    "Abandoned City", "Area 52", "Autumn Falling", 
+    "Abandoned City", "Abyssal Trench", "Area 52", "Atlas Colosseum", "Autumn Falling", 
     "Badlands II", "Black Spot Exchange", "Candy Valley", "Cataclysm", "Chess Board", 
     "Construction Crazy", "Coral Deep", "Crossroads", "Crystal Cave", 
     "Cyber City", "Dead Ahead", "Derelict Outpost", "Deserted Village", "Dusty Bridges", 
     "Enchanted Forest", "Farm Lands", "Forest Camp", "Forgetten Docks", "Four Seasons", 
-    "Fungi Island", "Grass Isle", "Happy Home of Robloxia", "Harbor", "Honey Valley", 
+    "Fungi Island", "Gilded Path", "Grass Isle", "Happy Home of Robloxia", "Harbor", "Honey Valley", 
     "Hot Spot", "Iceville", "Infernal Abyss", "Lay By", "Lighthaos", "Marshlands", "Mason Arch", "Medieval Times", "Meltdown", 
     "Midnight Issue", "Moon Base", "Musaceae Kingdom", "Necropolis", "Nether", "Night Station", 
     "Northern Lights", "Outskirts Commune", "Pier Pressure", "Pizza Party", "Polluted Wasteland II", 
     "Portland", "Retro Crossroads", "Retro Lighthouse", "Retro Rocket Arena", "Retro Stained Temple", 
     "Retro The Heights", "Retro Zone", "Rocket Arena", "Ruby Escort", "Sacred Mountains", 
-    "Sky Islands", "Simplicity", "Space City", "Spring Fever", "Stained Temple", "Sugar Rush", 
+    "Sky Islands", "Simplicity", "Space City", "Spring Fever", "Stained Temple", "Sugar Rush", "Summer Castle", 
     "The Heavens", "The Heights", "Toyboard", "Tropical Industries", "Tropical Isles", "U-Turn", 
     "Unknown Garden", "Winter Abyss", "Winter Bridges", "Winter Stronghold", "Wrecked Battlefield", 
     "Wrecked Battlefield II", "Wretched Front"
@@ -1070,32 +1189,32 @@ global Tab3_Title := AppearanceAdd(MainGui, "Text", "x30 y95  w200 h22 Hidden", 
 global Tab3_Line1 := AppearanceAdd(MainGui, "Progress", "x30 y118 w640 h1 Hidden Background333333", 0)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global Tab3_HostNm := AppearanceAdd(MainGui, "Text", "x30 y140 w170 BackgroundTrans h20 Hidden", "Host Username:")
+global Tab3_HostNm := AppearanceAdd(MainGui, "Text", "x30 y130 w96 h24 0x200 BackgroundTrans Hidden", "Host Username:")
 AppearanceFont(MainGui, "s9 w400 c000000")
-global Tab3_HostNm_EDIT := AppearanceAdd(MainGui, "Edit", "x130 y137 w540 Hidden vHostName", HostName)
+global Tab3_HostNm_EDIT := AppearanceAdd(MainGui, "Edit", "x130 y130 w540 h24 Hidden vHostName", HostName)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global Tab3_PartyMemb := AppearanceAdd(MainGui, "Text", "x30 y175 w165 BackgroundTrans h20 Hidden", "Party Members:")
+global Tab3_PartyMemb := AppearanceAdd(MainGui, "Text", "x30 y162 w96 h24 0x200 BackgroundTrans Hidden", "Party Members:")
 AppearanceFont(MainGui, "s9 w400 c000000")
-global Tab3_PartyMemb_Edit := AppearanceAdd(MainGui, "Edit", "x130 y168 w540 Hidden vPartyMembersStr", PartyMembers)
+global Tab3_PartyMemb_Edit := AppearanceAdd(MainGui, "Edit", "x130 y162 w540 h24 Hidden vPartyMembersStr", PartyMembers)
 
 AppearanceFont(MainGui, "s10 w400 c3A86FF", "Segoe UI")
-global Tab3_Title2 := AppearanceAdd(MainGui, "Text", "x30 y201  w200 h22 Hidden", "Settings")
-global Tab3_Line2 := AppearanceAdd(MainGui, "Progress", "x30 y224 w640 h1 Hidden Background333333", 0)
+global Tab3_Title2 := AppearanceAdd(MainGui, "Text", "x30 y206  w200 h22 Hidden", "Settings")
+global Tab3_Line2 := AppearanceAdd(MainGui, "Progress", "x30 y229 w640 h1 Hidden Background333333", 0)
 
-AppearanceFont(MainGui, "s9 w400 cffffff")
-global Tab3_RoleTxt := AppearanceAdd(MainGui, "Text", "x30 y240 w60 BackgroundTrans h20 Hidden", "You are:")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
+global Tab3_RoleTxt := AppearanceAdd(MainGui, "Text", "x30 y242 w120 h22 0x200 BackgroundTrans Hidden", "You are:")
 
-global Tab3_Role_Host := MacroPartyRadio(MainGui, 30, 260, 47, "Host", "vPlayerRole Group", PlayerRole != "Member")
-global Tab3_Role_Member := MacroPartyRadio(MainGui, 105, 260, 80, "Member", "", PlayerRole = "Member")
+global Tab3_Role_Host := MacroPartyRadio(MainGui, 30, 266, 47, "Host", "vPlayerRole Group", PlayerRole != "Member")
+global Tab3_Role_Member := MacroPartyRadio(MainGui, 105, 266, 80, "Member", "", PlayerRole = "Member")
 
-global Tab3_LConditionTxt := AppearanceAdd(MainGui, "Text", "x30 y290 w170 BackgroundTrans h20 Hidden", "Go back to lobby if:")
+global Tab3_LConditionTxt := AppearanceAdd(MainGui, "Text", "x30 y298 w170 h22 0x200 BackgroundTrans Hidden", "Go back to lobby if:")
 
-global Tab3_LCondition_All := MacroPartyRadio(MainGui, 30, 310, 145, "All members are gone", "vLeaveCondition Group", LeaveCondition = "All")
-global Tab3_LCondition_Any := MacroPartyRadio(MainGui, 205, 310, 145, "Any member is gone", "", LeaveCondition = "Any")
+global Tab3_LCondition_All := MacroPartyRadio(MainGui, 30, 322, 145, "All members are gone", "vLeaveCondition Group", LeaveCondition = "All")
+global Tab3_LCondition_Any := MacroPartyRadio(MainGui, 205, 322, 145, "Any member is gone", "", LeaveCondition = "Any")
 
-AppearanceFont(MainGui, "s10 w400 cFFFFFF")
-global MultiplayerEnabledTGL := AppearanceAdd(MainGui, "Checkbox", "x30 y368 Hidden vMultiplayerEnabled Checked" MultiplayerEnabled, "Enabled")
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
+global MultiplayerEnabledTGL := AppearanceAdd(MainGui, "Checkbox", "x30 y372 h24 Hidden vMultiplayerEnabled Checked" MultiplayerEnabled, "Enabled")
 global Tab3_Line3 := AppearanceAdd(MainGui, "Progress", "x30 y360 w640 h1 Hidden Background333333", 0)
 
 AppearanceFont(MainGui, "s11 w400 cFFFFFF")
@@ -1104,7 +1223,7 @@ PartyAutosaveInit()
 
 
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
-global Tab3_Info := AppearanceAdd(MainGui, "Text", "x30 y400 w640 h100 Hidden", "The macro can now run simultaneously with other users. Just enter the host's username and the party members.`nHow to use:`n1. Enter the party leader's username in 'Host Username'.`n2. Enter other players' display names in 'Party Members' (separated by commas).`n3. Click 'Save all settings'.")
+global Tab3_Info := AppearanceAdd(MainGui, "Text", "x30 y408 w640 h80 Hidden", "The macro can now run simultaneously with other users. Just enter the host's username and the party members.`nHow to use:`n1. Enter the party leader's username in 'Host Username'.`n2. Enter other players' display names in 'Party Members' (separated by commas).`n3. Click 'Save all settings'.")
 
 TAB3.Push(Tab3_Title, Tab3_Line1, Tab3_HostNm, Tab3_HostNm_EDIT, Tab3_PartyMemb, Tab3_PartyMemb_Edit, Tab3_Line2, Tab3_Info, MultiplayerEnabledTGL, Tab3_RoleTxt, Tab3_Role_Host, Tab3_Role_Member, Tab3_Title2, Tab3_Line3, Tab3_LCondition_All, Tab3_LCondition_Any, Tab3_LConditionTxt, Tab3_Role_Host.CaptionCtrl, Tab3_Role_Member.CaptionCtrl, Tab3_LCondition_All.CaptionCtrl, Tab3_LCondition_Any.CaptionCtrl)
 
@@ -1119,55 +1238,55 @@ AppearanceFont(MainGui, "s10 w400 c3A86FF", "Segoe UI")
 global Tab5_Section1 := AppearanceAdd(MainGui, "Text", "x30 y95  w200 h22 Hidden", "TDS Keybinds")
 global Tab5_Line1 := AppearanceAdd(MainGui, "Progress", "x30 y118 w250 h1  Hidden Background333333", 0)
 
-AppearanceFont(MainGui, "s8 w400 cAAAAAA", "Segoe UI")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA", "Segoe UI")
 global Tab5_Lbl1 := AppearanceAdd(MainGui, "Text", "x30 y135 w70 h16 Hidden", "Call of Arms:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global ChainKeyCtrl := AppearanceAdd(MainGui, "Edit", "x105 y132 w40 h18 Center Limit1 Hidden", ChainKey)
 
-AppearanceFont(MainGui, "s8 w400 cAAAAAA")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab5_Lbl2 := AppearanceAdd(MainGui, "Text", "x152 y135 w80 h16 Hidden", "Drop The Beat:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global BeatKeyCtrl := AppearanceAdd(MainGui, "Edit", "x238 y132 w40 h18 Center Limit1 Hidden", BeatKey)
 
-AppearanceFont(MainGui, "s8 w400 cAAAAAA")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab5_Lbl3 := AppearanceAdd(MainGui, "Text", "x30 y160 h16 Hidden", "S. Caravan:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global CaravanKeyCtrl := AppearanceAdd(MainGui, "Edit", "x105 y157 w40 h18 Center Limit1 Hidden", CaravanKey)
 
-AppearanceFont(MainGui, "s8 w400 cAAAAAA")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab5_Lbl44 := AppearanceAdd(MainGui, "Text", "x152 y160 w80 h16 Hidden", "Raise the Dead:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global RaiseDeadKeyCtrl := AppearanceAdd(MainGui, "Edit", "x238 y157 w40 h18 Center Limit1 Hidden", RaiseDeadKey)
 AppearanceFont(MainGui, "s9 w400 cFFFFFF", "Segoe UI")
 global Tab5_Help12 := AppearanceAdd(MainGui, "Text", "x280 y157 w18 h18 0x200 Center Hidden", "?")
 Tab5_Help12.OnEvent("Click", HelpRaise)
 
-AppearanceFont(MainGui, "s8 w400 cAAAAAA")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab5_Lbl55 := AppearanceAdd(MainGui, "Text", "x30 y185 h16 Hidden", "Hologram:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global HologramKeyCtrl := AppearanceAdd(MainGui, "Edit", "x105 y182 w40 h18 Center Limit1 Hidden", HologramKey)
 
-AppearanceFont(MainGui, "s8 w400 cAAAAAA")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab5_Lbl56 := AppearanceAdd(MainGui, "Text", "x152 y185 h16 Hidden", "Reposition:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global RepoKeyCtrl := AppearanceAdd(MainGui, "Edit", "x238 y182 w40 h18 Center Limit1 Hidden", RepoKey)
 AppearanceFont(MainGui, "s9 w400 cFFFFFF", "Segoe UI")
 global Tab5_Help11 := AppearanceAdd(MainGui, "Text", "x280 y182 w18 h18 0x200 Center Hidden", "?")
 Tab5_Help11.OnEvent("Click", HelpBrawler)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global Tab5_Lbl99 := AppearanceAdd(MainGui, "Text", "x183 y248 BackgroundTrans Hidden", "cancel:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+global Tab5_Lbl99 := AppearanceAdd(MainGui, "Text", "x183 y248 BackgroundTrans Hidden", "Cancel:")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global CancelPlacementKeyCtrl := AppearanceAdd(MainGui, "Edit", "x230 y248 w17 h17 Center Limit1 Hidden", CancelPlacementKey)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global Tab5_LblUPG := AppearanceAdd(MainGui, "Text", "x30 y248 BackgroundTrans Hidden", "upgrade:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+global Tab5_LblUPG := AppearanceAdd(MainGui, "Text", "x30 y248 BackgroundTrans Hidden", "Upgrade:")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global UpgradeTowerGCtrl := AppearanceAdd(MainGui, "Edit", "x85 y248 w17 h17 Center Limit1 Hidden", UpgradeTowerGKey)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
-global Tab5_LblUPGBTM := AppearanceAdd(MainGui, "Text", "x108 y248 BackgroundTrans Hidden", "bottom:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+global Tab5_LblUPGBTM := AppearanceAdd(MainGui, "Text", "x108 y248 BackgroundTrans Hidden", "Bottom:")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global UpgradeTowerGBCtrl := AppearanceAdd(MainGui, "Edit", "x158 y248 W17 h17 Center Limit1 Hidden", UpgradeTowerGBKey)
 
 AppearanceFont(MainGui, "s9 w400 cFFFFFF")
@@ -1218,22 +1337,33 @@ TimeScaleModeCtrl.Choose(LocalizationTimeScaleIndex(TimeScaleMode))
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab1_Lbl4 := AppearanceAdd(MainGui, "Text", "x505 y245 w100 h20 Hidden BackgroundTrans", "Upgrade Delay:")
-AppearanceFont(MainGui, "s8 w400 c000000")
+AppearanceFont(MainGui, "s9 w400 c000000")
 global UpgradeDelayCtrl := AppearanceAdd(MainGui, "Edit", "x595 y241 w80 Hidden Number Limit3 vUpgradeDelay", UpgradeDelay)
 UpgradeDelayCtrl.Text := UpgradeDelay
 
-AppearanceFont(MainGui, "s9 w400 cFFFFFF")
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
+global Tab5_LblScrollDelay := AppearanceAdd(MainGui, "Text", "x172 y250 w80 h20 Hidden BackgroundTrans", "Scroll Delay:")
+AppearanceFont(MainGui, "s9 w400 c000000")
+global ScrollDelayCtrl := AppearanceAdd(MainGui, "Edit", "x254 y246 w44 Hidden Number Limit4 vScrollDelay", ScrollDelay)
+ScrollDelayCtrl.Text := ScrollDelay
+
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global MouseSpeedLbl := AppearanceAdd(MainGui, "Text", "x310 y270 w110 h20 Hidden BackgroundTrans", "Mouse Speed:")
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
 global MouseSpeedTxt := AppearanceAdd(MainGui, "Text", "x389 y270 w26 Hidden", DefaultMouseSpeed)
 global MouseSpeedUpDown := AppearanceAdd(MainGui, "UpDown", "Range1-3 Hidden", DefaultMouseSpeed)
 MouseSpeedUpDown.OnEvent("Change", (ctrl, *) => MouseSpeedTxt.Value := ctrl.Value)
 
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global MouseDelayLbl := AppearanceAdd(MainGui, "Text", "x435 y270 w90 h20 Hidden BackgroundTrans", "Mouse Delay:")
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
 global MouseDelayTxt := AppearanceAdd(MainGui, "Text", "x509 y270 w32 Hidden", MouseDelay)
 global MouseDelayUpDown := AppearanceAdd(MainGui, "UpDown", "Range-1-75 Hidden", MouseDelay)
 MouseDelayUpDown.OnEvent("Change", (ctrl, *) => MouseDelayTxt.Value := ctrl.Value)
 
+AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global KeyDelayLbl := AppearanceAdd(MainGui, "Text", "x565 y270 w90 h20 Hidden BackgroundTrans", "Key Delay:")
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
 global KeyDelayTxt := AppearanceAdd(MainGui, "Text", "x625 y270 w32 Hidden", KeyDelay)
 global KeyDelayUpDown := AppearanceAdd(MainGui, "UpDown", "Range-1-100 Hidden", KeyDelay)
 KeyDelayUpDown.OnEvent("Change", (ctrl, *) => KeyDelayTxt.Value := ctrl.Value)
@@ -1271,19 +1401,20 @@ global RaiseDeadTEXT := AppearanceAdd(MainGui, "Text", "x480 y366 w95 h20 Hidden
 global ChangeTargetsCTRL := AppearanceAdd(MainGui, "Hotkey", "x580 y366 w90 h20 Center Hidden", ChangeTargetsKey)
 
 global Tab5_Line4 := AppearanceAdd(MainGui, "Progress", "x30 y393 w640 h1 Hidden Background333333", 0)
+global Tab5_Line5 := AppearanceAdd(MainGui, "Progress", "x30 y393 w640 h1 Hidden Background333333", 0)
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA")
 global Tab5_Lbl4 := AppearanceAdd(MainGui, "Text", "x30 y405 w100 h20 Hidden", "VIP Server")
 AppearanceFont(MainGui, "s9 w400 c000000")
 global VipLinkCtrl := AppearanceAdd(MainGui, "Edit", "x30 y430 w640 h24 Hidden", VipLink)
-AppearanceFont(MainGui, "s11 w400 cFFFFFF")
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
 
 AppearanceFont(MainGui, "s9 w400 cAAAAAA", "Segoe UI")
 global LanguageLbl := AppearanceAdd(MainGui, "Text", "x395 y405 w60 h20 Hidden", "Language:")
 global LanguageCtrl := AppearanceAdd(MainGui, "DropDownList", "x455 y402 w210 Hidden", LocalizationLanguageOptions())
 LanguageCtrl.Text := LocalizationPreferenceName()
 LanguageCtrl.OnEvent("Change", LocalizationSaveChoice)
-AppearanceFont(MainGui, "s11 w400 cFFFFFF")
+AppearanceFont(MainGui, "s9 w400 cFFFFFF")
 
 global UseVipServerCtrl := AppearanceAdd(MainGui, "Checkbox", "x30 y465 Hidden", "Use VIP Server")
 UseVipServerCtrl.Value := (UseVipServer = "1" || UseVipServer = 1)
@@ -1293,6 +1424,9 @@ AlwaysOnTopCtrl.Value := (AlwaysOnTop = "1" || AlwaysOnTop = 1)
 
 global LegacyModeCtrl := AppearanceAdd(MainGui, "Checkbox", "x560 y465 Hidden", "Legacy Mode")
 LegacyModeCtrl.Value := (LegacyMode = "1" || LegacyMode = 1)
+
+global TimescaleBoostCtrl := AppearanceAdd(MainGui, "Checkbox", "x330 y519 Hidden", "2x after last step")
+TimescaleBoostCtrl.Value := (TimescaleBoostAfterSteps = 1)
 
 AppearanceFont(MainGui, "s11 w400 cFFFFFF")
 SettingsPageInit()
@@ -1314,17 +1448,17 @@ AppearanceFont(MainGui, "s9 w400 cAAAAAA", "Segoe UI")
 global Credit_Info := AppearanceAdd(MainGui, "Text", "x30 y185 w640 h22 Hidden Center BackgroundTrans", "")
 
 AppearanceFont(MainGui, "s10 bold cFFFFFF", "Segoe UI")
-global CreditContributorsTab := AppearanceDarkButton(MainGui, "x30 y157 w145 h24 Hidden", "Contributors")
-global CreditSupportersTab := AppearanceDarkButton(MainGui, "x180 y157 w145 h24 Hidden", "Supporters")
+global CreditContributorsTab := AppearanceDarkButton(MainGui, "x40 y157 w145 h24 Hidden", "Contributors")
+global CreditSupportersTab := AppearanceDarkButton(MainGui, "x190 y157 w145 h24 Hidden", "Supporters")
 CreditContributorsTab.OnEvent("Click", CreditsShowContributors)
 CreditSupportersTab.OnEvent("Click", CreditsShowSupporters)
-global CreditModeIndicator := AppearanceAdd(MainGui, "Progress", "x30 y181 w145 h2 Hidden Background3A86FF", 0)
+global CreditModeIndicator := AppearanceAdd(MainGui, "Progress", "x40 y181 w145 h2 Hidden Background3A86FF", 0)
 CreditControls.Push(CreditContributorsTab, CreditSupportersTab, CreditModeIndicator, Credit_InfoBG, Credit_Info)
 
 AppearanceFont(MainGui, "s10 w400 cE7EDF8", "Segoe UI")
 Loop 10 {
     slot := A_Index - 1
-    x := 30 + Mod(slot, 2) * 320
+    x := 40 + Mod(slot, 2) * 320  ; 2 x 300 + 20 gap = 620, centered in the window
     y := 214 + Floor(slot / 2) * 40
     card := AppearanceAdd(MainGui, "Text", "Hidden x" x " y" y " w300 h34 Center 0x200 Background202020", "")
     CreditCards.Push(card)
@@ -1349,29 +1483,39 @@ I truly appreciate any support!
 global Divider := AppearanceAdd(MainGui, "Progress", "x0 y500 w700 h1 Hidden Background222222", 0)
 global FooterBg := AppearanceAdd(MainGui, "Progress", "x0 y501 w700 h64 Disabled Hidden Background0f0f0f", 0)
 
-AppearanceFont(MainGui, "s10 italic cFFFFFF", "Segoe UI")
-global version_text := AppearanceAdd(MainGui, "Text", "x30 y520 +0x80 BackgroundTrans Hidden", ver " made by darksen & UM developers")
+; Footer: everything centered on y532. The three icons have their centers 36 px apart (x584, x620, x656) and end at the right margin (x670).
+AppearanceFont(MainGui, "s9 Norm cAAAAAA", "Segoe UI")
+global version_text := AppearanceAdd(MainGui, "Text", "x30 y520 w380 h24 0x200 +0x80 BackgroundTrans Hidden", ver " made by darksen & ULT developers")
+global WhatsNewBtn := AppearanceDarkButton(MainGui, "x450 y520 w104 h24 Hidden", "What's New")
+WhatsNewBtn.OnEvent("Click", WhatsNewOpen)
+CreditControls.Push(WhatsNewBtn)
 
-global githubImg := AppearanceAdd(MainGui, "Picture", "x580 y520 w24 h-1 Hidden BackgroundTrans", "Resources\github.png")
+global githubImg := AppearanceAdd(MainGui, "Picture", "x572 y520 w24 h24 Hidden BackgroundTrans", "Resources\github.png")
 githubImg.OnEvent("Click", githubLink)
-global DiscordImg := AppearanceAdd(MainGui, "Picture", "x611 y520 w24 h-1 Hidden BackgroundTrans", "Resources\discord.png")
+global DiscordImg := AppearanceAdd(MainGui, "Picture", "x605 y517 w30 h30 Hidden BackgroundTrans", "Resources\discord.png")
 DiscordImg.OnEvent("Click", DiscordLink)
-global YoutubeImg := AppearanceAdd(MainGui, "Picture", "x642 y520 w24 h-1 Hidden BackgroundTrans", "Resources\youtube.png")
+global YoutubeImg := AppearanceAdd(MainGui, "Picture", "x643 y523 w26 h18 Hidden BackgroundTrans", "Resources\youtube.png")
 YoutubeImg.OnEvent("Click", YouTubeLink)
 
 global AppearanceLink := AppearanceDarkButton(MainGui, "x280 y400 w110 h24 Hidden", "Appearance")
 AppearanceLink.OnEvent("Click", AppearanceOpen)
 SettingsLayout()
 RecordPageBuild(MainGui)
+StrategyLabButtonBuild(MainGui)
+SetupPageBuild(MainGui)
 
 MainGui.Title := "Ultimate Macro"
 A_TrayMenu.Add(TranslateText("Farming settings"), BatchFarmingSettings)
 FarmingBuild(MainGui)
 FarmingLoad()
 LocalizationApplyGui(MainGui)
+SettingsLayout()  ; again with the translated texts: checkbox width depends on the language
 ApplyMacroDarkControls(MainGui)
+StratModRefreshSummary()
 MainGui.OnEvent("Size", MacroResizeTitle)
 MainGui.Show("w700 h565")
+SetTimer(ShowLobbyStopNotice, -600)
+SetTimer(SetupWelcomeMaybe, -1200)
 
 if (AlwaysOnTop = 1) {
     MainGui.Opt("+AlwaysOnTop")
@@ -1418,7 +1562,7 @@ SelectTab(ctrl, *) {
             HideAllTabContent()
             CurrentTab := newTab
             AppearanceFont(ctrl, "cFFFFFF")
-            TabLine.Move(20 + (index - 1) * TopTabPitch, , TopTabWidth)
+            TabLine.Move(TopTabX0 + (index - 1) * TopTabPitch, , TopTabWidth)
             ShowTabContent(newTab)
             MacroAppearance.QueuePaint()
         } finally {
@@ -1693,8 +1837,9 @@ ShowTabContent(tab) {
     if (tab = "Farming") {
         FarmingShow(false)
     } else if (tab = "Tab1") {
-        for ctrl in [Tab1_Section1, Tab1_Line1, Tab1_Lbl1, Strategy1Ctrl, Tab1_Btn1, Tab1_Btn2,
-                     Tab1_Lbl2, Strategy2Ctrl, Tab1_Btn3, Tab1_Btn4, RotateStrategiesCtrl, AutoEquipCtrl, Tab1_Section2, Tab1_Line2,
+        for ctrl in [Tab1_Section1, Tab1_Line1, Tab1_Lbl1, Strategy1Ctrl, Tab1_Btn1, Tab1_BtnEdit, Tab1_Btn2,
+                     Tab1_Lbl2, Strategy2Ctrl, Tab1_Btn3, Tab1_BtnEdit2, Tab1_Btn4, RotateStrategiesCtrl, AutoEquipCtrl,
+                     ScrollDownForMapCtrl, ScrollDownAmountCtrl, HardcoreMapSelectionCtrl, TimeScaleMainLbl, TimeScaleMainCtrl, StratModBtn, StratModSummaryCtrl, LossRestartCtrl, LossRestartAtCtrl, Tab1_Section2, Tab1_Line2,
                      Tab1_Start, Tab1_Stop]
             ctrl.Visible := true
         UpdateStratRotationControls(false)
@@ -1722,12 +1867,15 @@ ShowTabContent(tab) {
                      ChangeDJTrackKeyCtrl, SellTowerKeyCtrl, DeleteTowerRecordingKeyCtrl,
                      RecordInputsKeyCtrl, HoloKeyCtrl, ChangeTargetsCTRL,
                      CollectPlaytimeRewardsCtrl, AutoCloseChatCtrl,
-                     Tab5_Line4, Tab5_Lbl4, AppearanceLink, LanguageLbl, LanguageCtrl, VipLinkCtrl, UseVipServerCtrl, AlwaysOnTopCtrl, LegacyModeCtrl, SettingsAppHeading, SettingsStatus,
+                     Tab5_Line4, Tab5_Line5, Tab5_Lbl4, AppearanceLink, LanguageLbl, LanguageCtrl, VipLinkCtrl, UseVipServerCtrl, AlwaysOnTopCtrl, LegacyModeCtrl, TimescaleBoostCtrl, SettingsAppHeading, SettingsStatus,
                      MouseSpeedLbl, MouseSpeedTxt, MouseSpeedUpDown,
-                     MouseDelayLbl, MouseDelayTxt, MouseDelayUpDown, KeyDelayLbl, KeyDelayTxt, KeyDelayUpDown]
+                     MouseDelayLbl, MouseDelayTxt, MouseDelayUpDown, KeyDelayLbl, KeyDelayTxt, KeyDelayUpDown,
+                     Tab5_LblScrollDelay, ScrollDelayCtrl]
             ctrl.Visible := true
 
         
+    } else if (tab = "Tab6") {
+        SetupPageShow()
     } else if (tab = "Tab7") {
         for ctrl in CreditControls
             ctrl.Visible := true
@@ -1874,6 +2022,7 @@ UpdateStratRotationControls(saveSettings) {
     Tab1_Lbl2.Visible := show
     Strategy2Ctrl.Visible := show
     Tab1_Btn3.Visible := show
+    Tab1_BtnEdit2.Visible := show
     Tab1_Btn4.Visible := show
 
     SwapAfterLbl.Visible := show
@@ -1883,14 +2032,30 @@ UpdateStratRotationControls(saveSettings) {
     AutoEquipCtrl.Enabled := !show
 
     ; Collapse the Strategy 2 row when rotation is off so no empty gap is left.
-    rowY := show ? 190 : 160
-    RotateStrategiesCtrl.Move(30, rowY)
-    SwapAfterLbl.Move(168, rowY - 2)
-    SwapAmountCtrl.Move(238, rowY - 4)
-    SwapUnitCtrl.Move(284, rowY - 4)
-    Tab1_Section2.Move(30, rowY + 35)
-    Tab1_Line2.Move(30, rowY + 58)
-    StrategyFrameResize(rowY + 70, 480 - (rowY + 70))
+    ; All option rows are 24 px tall, 28 px apart: checkbox, label, field and button share the same center.
+    rowY := show ? 190 : 162
+    RotateStrategiesCtrl.Move(30, rowY, 130, 24)
+    SwapAfterLbl.Move(168, rowY, 68, 24)
+    SwapAmountCtrl.Move(238, rowY, 40, 24)
+    SwapUnitCtrl.Move(284, rowY)
+    ; Second row of options (same grid: checkbox at x30, second checkbox aligned with Auto Equip at x376).
+    row2Y := rowY + 28
+    ScrollDownForMapCtrl.Move(30, row2Y, 160, 24)
+    ScrollDownAmountCtrl.Move(194, row2Y, 40, 24)
+    HardcoreMapSelectionCtrl.Move(376, row2Y, 220, 24)
+    ; Third row: label at x30 and dropdown in the scroll field column (x194).
+    row3Y := rowY + 56
+    TimeScaleMainLbl.Move(30, row3Y, 160, 24)
+    TimeScaleMainCtrl.Move(194, row3Y)
+    StratModBtn.Move(376, row3Y, 100, 24)
+    StratModSummaryCtrl.Move(482, row3Y, 188, 24)
+    ; Fourth row: Restart on Loss Streak (same grid as Scroll Down for Map).
+    row4Y := rowY + 84
+    LossRestartCtrl.Move(30, row4Y, 160, 24)
+    LossRestartAtCtrl.Move(194, row4Y, 40, 24)
+    Tab1_Section2.Move(30, rowY + 120)
+    Tab1_Line2.Move(30, rowY + 143)
+    StrategyFrameResize(rowY + 155, 484 - (rowY + 155))
 
     if (show) {
         AutoEquipCtrl.Value := 1
@@ -1900,13 +2065,13 @@ UpdateStratRotationControls(saveSettings) {
             IniWrite(AutoEquip, SettingsFile, "Options", "AutoEquip")
         SwapAmount := SwapAmountCtrl.Text
         SwapUnit := LocalizationSwapUnitValue(SwapUnitCtrl.Value)
-        AutoEquipCtrl.Move(376, rowY)
+        AutoEquipCtrl.Move(376, rowY, 150, 24)
         if saveSettings {
             IniWrite(SwapAmount, SettingsFile, "Options", "SwapAmount")
             IniWrite(SwapUnit, SettingsFile, "Options", "SwapUnit")
         }
     } else {
-        AutoEquipCtrl.Move(168, rowY)
+        AutoEquipCtrl.Move(376, rowY, 150, 24)
     }
 
     ; The dark-themed Edit/DDL frames leave ghost borders at their old spot after a hide + move,
@@ -1943,6 +2108,91 @@ EnableAutoEquip(*) {
     v := MainGui.Submit(false)
     AutoEquip := v.AutoEquip
     IniWrite(AutoEquip, SettingsFile, "Options", "AutoEquip")
+}
+
+EnableScrollDownForMap(*) {
+    global ScrollDownForMap
+    ScrollDownForMap := ScrollDownForMapCtrl.Value ? 1 : 0
+    IniWrite(ScrollDownForMap, SettingsFile, "Options", "MapScrollEnabled")
+}
+
+EnableHardcoreMapSelection(*) {
+    global HardcoreMapSelection
+    HardcoreMapSelection := HardcoreMapSelectionCtrl.Value ? 1 : 0
+    IniWrite(HardcoreMapSelection, SettingsFile, "Options", "HardcoreSlotMapSelection")
+}
+
+EnableLossRestart(*) {
+    global LossRestartEnabled
+    LossRestartEnabled := LossRestartCtrl.Value ? 1 : 0
+    IniWrite(LossRestartEnabled, SettingsFile, "Options", "LossStreakRestart")
+}
+
+; Same as the scroll threshold: while typing, only a valid value (1-99) is saved; the visible clamp happens on focus loss.
+OnLossRestartAtChange(*) {
+    SetTimer(SaveLossRestartAt, -600)
+}
+
+SaveLossRestartAt(*) {
+    global LossRestartAt
+    raw := Trim(LossRestartAtCtrl.Text)
+    if (!IsInteger(raw) || Integer(raw) < 1 || Integer(raw) > 99)
+        return
+    LossRestartAt := Integer(raw)
+    IniWrite(LossRestartAt, SettingsFile, "Options", "LossStreakRestartAt")
+}
+
+CommitLossRestartAt(*) {
+    global LossRestartAt
+    SetTimer(SaveLossRestartAt, 0)
+    LossRestartAt := LossRestartClampAt(LossRestartAtCtrl.Text, LossRestartAt)
+    if (LossRestartAtCtrl.Text != LossRestartAt)
+        LossRestartAtCtrl.Text := LossRestartAt
+    IniWrite(LossRestartAt, SettingsFile, "Options", "LossStreakRestartAt")
+}
+
+; While typing, only an already valid value is saved; the visible clamp happens on focus loss.
+OnScrollDownAmountChange(*) {
+    SetTimer(SaveScrollDownAmount, -600)
+}
+
+SaveScrollDownAmount(*) {
+    global ScrollDownAmount
+    raw := Trim(ScrollDownAmountCtrl.Text)
+    if (!IsInteger(raw) || Integer(raw) < 5 || Integer(raw) > 20)
+        return
+    ScrollDownAmount := Integer(raw)
+    IniWrite(ScrollDownAmount, SettingsFile, "Options", "MapScrollAmount")
+}
+
+CommitScrollDownAmount(*) {
+    global ScrollDownAmount
+    SetTimer(SaveScrollDownAmount, 0)
+    ScrollDownAmount := ClampScrollAmount(ScrollDownAmountCtrl.Text, ScrollDownAmount)
+    if (ScrollDownAmountCtrl.Text != ScrollDownAmount)
+        ScrollDownAmountCtrl.Text := ScrollDownAmount
+    IniWrite(ScrollDownAmount, SettingsFile, "Options", "MapScrollAmount")
+}
+
+EditStrat1(*) {
+    OpenStratInEditor(Strategy1Ctrl.Value)
+}
+
+EditStrat2(*) {
+    OpenStratInEditor(Strategy2Ctrl.Value)
+}
+
+; Opens the .strat in Notepad. With no path, or if it is not an existing file, it only warns.
+OpenStratInEditor(path) {
+    path := Trim(path)
+    attrs := path = "" ? "" : FileExist(path)
+    if (attrs = "" || InStr(attrs, "D")) {
+        ModernMsgBox("Warning", "No valid strategy file selected to edit!", "OK", "WARNING")
+        return
+    }
+    try Run('notepad.exe "' path '"')
+    catch as e
+        ModernMsgBox("Error", "Could not open strategy file:`n" e.Message, "OK", "WARNING")
 }
 
 SelectStrat1(ctrl, *) {
@@ -1990,6 +2240,7 @@ SaveStrat1(ctrl, *) {
     global Strategy1Path, Strategy1Ctrl
     Strategy1Path := Strategy1Ctrl.Text
     IniWrite(Strategy1Ctrl.Text, SettingsFile, "Options", "Strategy1")
+    StratModRefreshSummary()
 }
 
 SaveStrat2(ctrl, *) {
@@ -2049,6 +2300,18 @@ StartStrategy(*) {
         return
     }
 
+    ; Roblox as Administrator while the macro is not: Windows drops the macro's clicks and keys. Asked before any state is
+    ; changed, so "No" leaves everything as it was.
+    robloxElevation := RobloxElevationState()
+    if (ElevationShouldWarn(robloxElevation, A_IsAdmin)) {
+        LogToConsole("Roblox elevation check: " robloxElevation " (the macro is not running as Administrator).")
+        if (ModernMsgBox("Warning", ElevationWarnText(robloxElevation), "YESNO", "WARNING") != "YES") {
+            LogToConsole("Start cancelled: Roblox runs as Administrator and the macro does not.")
+            return
+        }
+        LogToConsole("Start anyway: continuing although Roblox runs as Administrator and the macro does not.")
+    }
+
     if (g_IsFirstLaunch = 1) {
         IniWrite(0, StateFile, "State", "IsFirstLaunch")
         LocalizationMsgBox("Since you are starting the macro for the first time... Read this so your macro can work properly:`n`n1. Go to the TDS Settings and ENABLE 'Prefer Vertical Upgrades`n2. Go to the TDS Settings and set UI Scale to 'LARGE'`n3. Set your Roblox Camera Mode to Classic`n4. If your Roblox graphics are automatic, set them to manual.`n5. Turn off camera shake in TDS.`n6. Disable Dialog in TDS`n7. Enable UI Navigation toggle in the Roblox settings.`n8. Enable 'Show Tower Options' in TDS.`n9. Make sure you have 60 fps in Roblox settings.`n`nRecommended screen resolution for this macro is 1920x1080 (Resolutions bigger than 1080p may not work. You can use 1366x768 & 1280x720 though, they work pretty well). The scale must be 100%.`nThis macro requires a good CPU. You can use it though if your device is bad, enable potato mode and make the delays bigger.`nPlease, join my Discord server to get help and check the FAQ.","READ THIS!!", 0x1030)
@@ -2062,6 +2325,9 @@ StartStrategy(*) {
     IniDelete(StateFile, "State", "EXP")
     IniDelete(StateFile, "State", "TotalTriumphs")
     IniDelete(StateFile, "State", "TotalLosses")
+    PingLossStreakReset(StateFile)
+    LossRestartReset(StateFile)
+    TimescaleDepletedClear(StateFile)
     IniDelete(StateFile, "State", "TotalTimeSeconds")
     IniDelete(StateFile, "State", "Timescale")
     IniDelete(StateFile, "State", "CurrentStratStartTime")
@@ -2070,6 +2336,8 @@ StartStrategy(*) {
     IniDelete(StateFile, "State", "StartTime")
     IniDelete(StateFile, "State", "TimeWhenStartedPlaying")
     IniDelete(StateFile, "State", "Equipped")
+    LobbyFailReset(StateFile)
+    PhaseClear(StateFile)
 
     AutorunStartTime := 0
 
@@ -2115,10 +2383,22 @@ StartStrategy(*) {
     RunStrategy("", true)
 }
 
+; Elevation state ("elevated" | "normal" | "denied" | "unknown") of the Roblox window's process; "" if there is no Roblox window.
+RobloxElevationState() {
+    hwnd := GetRobloxHWND()
+    if (!hwnd)
+        return ""
+    pid := 0
+    try pid := WinGetPID("ahk_id " hwnd)
+    return ProcessElevationState(pid)
+}
+
 StopStrategy(*) {
     global RunningStrategy, AutorunStartTime, Recording, MacroRecording, InputHookObj
 
+    ReleaseAllInputs()
     KillSubmacros()
+    PhaseClear(StateFile)
 
     if (RunningStrategy) {
         if (AutorunStartTime > 0) {
@@ -2140,6 +2420,9 @@ StopStrategy(*) {
         IniDelete(StateFile, "State", "EXP")
         IniDelete(StateFile, "State", "TotalTriumphs")
         IniDelete(StateFile, "State", "TotalLosses")
+        PingLossStreakReset(StateFile)
+        LossRestartReset(StateFile)
+        TimescaleDepletedClear(StateFile)
         IniDelete(StateFile, "State", "TotalTimeSeconds")
         IniDelete(StateFile, "State", "Timescale")
         IniDelete(StateFile, "State", "CurrentStratStartTime")
@@ -2148,7 +2431,7 @@ StopStrategy(*) {
         IniDelete(StateFile, "State", "TimeWhenStartedPlaying")
         IniDelete(StateFile, "State", "Equipped")
         RunningStrategy := false
-        SafeReload()
+        SafeReload("StopStrategy")
     }
 
     if (Recording) {
@@ -2722,11 +3005,20 @@ ChangeTargetsHK(*) {
     if (target = "") {
         return
     }
+    known := CanonicalTargetName(target)
+    if (known = "") {
+        LogToConsole("Change target not recorded: '" target "' is not a known target.")
+        return
+    }
+    if (!TowerPlaced(towerID)) {
+        LogToConsole("Change target not recorded: tower " towerID " is not placed.")
+        return
+    }
 
-    ChangeTargets(towerID, target)
+    ChangeTargets(towerID, known)
 
-    RecordedSteps.Push("ChangeTargets(" towerID ", " target ")")
-    LogToConsole("Recorded ChangeTargets(" towerID ", " target ")")
+    RecordedSteps.Push("ChangeTargets(" towerID ", " known ")")
+    LogToConsole("Recorded ChangeTargets(" towerID ", " known ")")
 }
 
 ;PATHS =======================================
@@ -2742,29 +3034,29 @@ SimplicityPath() {
     attempts := 0
     Loop {
         AlignCamera(false, false)
-        SendEvent("{sc01f Down}") 
+        HoldInput("sc01f") 
         HyperSleep(2500)
-        SendEvent("{sc01f Up}")
+        ReleaseInput("sc01f")
         HyperSleep(300)
-        SendEvent("{sc01f Down}")
-        SendEvent("{sc020 Down}")
+        HoldInput("sc01f")
+        HoldInput("sc020")
         HyperSleep(2000)
-        SendEvent("{sc01f Up}")
-        SendEvent("{sc020 Up}")
+        ReleaseInput("sc01f")
+        ReleaseInput("sc020")
         HyperSleep(300)
-        SendEvent("{sc01e Down}")
+        HoldInput("sc01e")
         HyperSleep(125)
-        SendEvent("{sc01e Up}")
+        ReleaseInput("sc01e")
         HyperSleep(300)
-        SendEvent("{sc01f Down}")
-        SendEvent("{sc020 Down}")
+        HoldInput("sc01f")
+        HoldInput("sc020")
         HyperSleep(2000)
-        SendEvent("{sc01f Up}")
-        SendEvent("{sc020 Up}")
+        ReleaseInput("sc01f")
+        ReleaseInput("sc020")
         HyperSleep(300)
-        Send("{sc011 Down}")
+        HoldInput("sc011")
         HyperSleep(1300)
-        Send("{sc011 Up}")
+        ReleaseInput("sc011")
 
         modifiers_str := (modifiers is Array) ? Join(modifiers) : String(modifiers)
 
@@ -2786,7 +3078,7 @@ SimplicityPath() {
 
             if (!FoundMap) {
                 if (attempts > 3)
-                    SafeReload()
+                    ReloadCounted("special map position")
                 LogToConsole("Can't detect the correct position! Resetting..", true)
                 resetCharacter()
                 Sleep(7500)
@@ -2814,8 +3106,38 @@ ToggleAutoskip() {
 }
 
 
+TargetNames() {
+    return ["First Enemy", "Last Enemy", "Strongest", "Weakest", "Closest", "Farthest", "Random"]
+}
+
+; The name as TargetNames() spells it (the match ignores case), or "" when it is not a target.
+CanonicalTargetName(name) {
+    for known in TargetNames() {
+        if (known = name)
+            return known
+    }
+    return ""
+}
+
+; LoadStrategyFile creates every tower as a marker (slot 0) before SpawnTower places it: only a placed one can be clicked.
+TowerPlaced(towerID) {
+    global Towers
+    return Towers.Has(towerID) && SpatialPlaced(Towers[towerID])
+}
+
 ChangeTargets(towerID, target) {
-    global LastOpenedTowerID, needtocheckTowerUI, Towers, PotatoMode, ResV2, ResV1, canBeUpgraded, unfocusX, unfocusY
+    global LastOpenedTowerID, needtocheckTowerUI, Towers, PotatoMode, ResV2, ResV1, canBeUpgraded, unfocusX, unfocusY, canUseAbility
+    if (!TowerPlaced(towerID)) {
+        LogToConsole("Tower " towerID " not found!")
+        return false
+    }
+    ; The comparison with the target list below is case-sensitive: an unknown target would only move the current one somewhere else.
+    asked := target
+    target := CanonicalTargetName(asked)
+    if (target = "") {
+        LogToConsole("Unknown target '" asked "' for tower " towerID ": nothing was changed.")
+        return false
+    }
     canUseAbility := false
     
     if (LastOpenedTowerID != towerID) {
@@ -2828,11 +3150,12 @@ ChangeTargets(towerID, target) {
     LastOpenedTowerID := towerID
     needtocheckTowerUI := true
     attempts := 0
-    targets := ["First Enemy", "Last Enemy", "Strongest", "Weakest", "Closest", "Farthest", "Random"]
+    targets := TargetNames()
 
     LogToConsole("Changing " towerID " targets to " target "...")
 
     upgTime := A_TickCount
+    verifyFails := 0
     Loop {
         openedSuccessfully := false
         StartTime := A_TickCount
@@ -2853,7 +3176,7 @@ ChangeTargets(towerID, target) {
                 attempts++
                 if (attempts > 30) {
                     LogToConsole("Tower " towerID " menu not found after 30 attempts, reloading...", true)
-                    SafeReload()
+                    SafeReload("ChangeTargets: tower menu")
                 }
                 variation := Random(-4, 4)
                 Click(Towers[towerID].x, Towers[towerID].y + ScaleY(variation))
@@ -2870,6 +3193,7 @@ ChangeTargets(towerID, target) {
             if (A_TickCount - startedSearching > 5000)
             {
                 LogToConsole("Failed to change tower targets...", true)
+                canUseAbility := true
                 return false
             }
 
@@ -2934,11 +3258,20 @@ ChangeTargets(towerID, target) {
         LastOpenedTowerID := towerID
         needtocheckTowerUI := true
 
+        reopenAttempts := 0
+        menuGaveUp := false
         Loop {
             openedSuccessfully := false
             if (needtocheckTowerUI || (!IsObject(ResV2) && !IsObject(ResV1))) {
                 openedSuccessfully := waitForTowerUI(&ResV2, &ResV1)
                 if (!openedSuccessfully && canBeUpgraded) {
+                    reopenAttempts++
+                    if (reopenAttempts > 30) {
+                        ; The target is already changed, so unlike the first menu check there is nothing to redo: no reload.
+                        LogToConsole("Tower " towerID " menu not found after 30 attempts, keeping the new target.", true)
+                        menuGaveUp := true
+                        break
+                    }
                     variation := Random(-4, 4)
                     Click(Towers[towerID].x, Towers[towerID].y + ScaleY(variation))
                     Sleep(100)
@@ -2950,6 +3283,9 @@ ChangeTargets(towerID, target) {
             }
             break
         }
+
+        if (menuGaveUp)
+            break
 
         getRobloxPos(,,&w,&h)
         checkTargetImg := AdvancedImageSearch("Resources/TowerUI/" target ".png", 0,0,w/2,h/1.3)
@@ -2976,21 +3312,49 @@ ChangeTargets(towerID, target) {
             LogToConsole("Successfully changed tower's target to " target)
             break
         }
+
+        ; The image never matches (misspelled target, unrecognised image): stop instead of cycling the menu forever.
+        verifyFails++
+        if (verifyFails >= 10) {
+            LogToConsole("Could not confirm tower " towerID " target is " target " after 10 checks, moving on.")
+            break
+        }
     }
 
     canUseAbility := true
 }
 
-CloneTower(towerId, x, y, wait := 0) {
-    global Towers, unfocusX, unfocusY, LastOpenedTowerID, CancelPlacementKey, HologramKey, Recording,canUseAbility
+; True once a retry loop that began at startedAt has run longer than TowerRetryLimitMs. Then it has already logged the
+; reason, cancelled the placement in hand and freed the abilities, so the caller only has to return.
+TowerRetryGiveUp(what, startedAt) {
+    global TowerRetryLimitMs
+    if (A_TickCount - startedAt <= TowerRetryLimitMs)
+        return false
+    LogToConsole(what " gave up: still failing after " Round(TowerRetryLimitMs / 1000, 1) " s.")
+    TowerRetryCleanup()
+    return true
+}
 
-    if (!Towers.Has(towerID)) {
+; What a retry loop leaves behind when it gives up: cancels the placement in hand, closes the tower panel and frees the abilities.
+TowerRetryCleanup() {
+    global CancelPlacementKey, canUseAbility, unfocusX, unfocusY, LastOpenedTowerID
+    SendEvent("{" CancelPlacementKey "}")
+    ; A tower panel may be open while LastOpenedTowerID names another tower: close it and forget it, so the next upgrade reopens its own.
+    Click(ScaleX(unfocusX), ScaleY(unfocusY))
+    LastOpenedTowerID := ""
+    canUseAbility := true
+}
+
+CloneTower(towerId, x, y, wait := 0) {
+    global Towers, unfocusX, unfocusY, LastOpenedTowerID, CancelPlacementKey, HologramKey, Recording,canUseAbility, MatchTimescaleStep
+
+    if (!TowerPlaced(towerID)) {
         LogToConsole("Tower " towerID " not found!")
         return false
     }
 
     if (wait > 0 && !Recording) {
-        Sleep(wait)
+        Sleep(TimescaleStrategySleepMs(wait, MatchTimescaleStep))
     }
 
     canUseAbility := false
@@ -2998,6 +3362,9 @@ CloneTower(towerId, x, y, wait := 0) {
     SendEvent("{" CancelPlacementKey "}")
     Sleep 50
 
+    retryStart := A_TickCount
+    px := x, py := y
+    placeFails := 0
     loop {
         SendEvent("{" CancelPlacementKey "}")
         Click(ScaleX(unfocusX), ScaleY(unfocusY))
@@ -3012,13 +3379,22 @@ CloneTower(towerId, x, y, wait := 0) {
         x2 := Round(w * 0.7)
         y2 := Round(h * 0.3)
 
-        if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/hologram_tower_cooldown.png") || ReadMessage(["hologram", "ability", "is on", "cooldown", "hol%ram%", "ility"])) {
-            LogToConsole("Failed to clone " towerId "! (hologram cooldown) Retrying again in 5 seconds...")
+        ; "'Hologram Tower' ability is on cooldown": "cooldown" AND "hologra", so another tower's cooldown message does not count.
+        if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/hologram_tower_cooldown.png") || ReadMessage(["cooldown"], "hologra")) {
+            LogToConsole("Failed to clone " towerId ": Hologram Tower is on cooldown. Retrying in 5 seconds...")
+            if (TowerRetryGiveUp("Cloning " towerId, retryStart))
+                return false
             canUseAbility := true
-            Sleep 4650
+            GameRetryWait(4650, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/hologram_tower_cooldown.png") || ReadMessage(["cooldown"], "hologra")))
             canUseAbility := false
             continue
         }
+
+        ; Notice strip (the same as the hologram's): the price box below uses its own variables.
+        bx1 := Round(w * 0.2)
+        by1 := Round(h * 0.18)
+        bx2 := Round(w * 0.7)
+        by2 := Round(h * 0.3)
 
         baseX := Towers[towerId].x
         baseY := Towers[towerId].y
@@ -3041,12 +3417,12 @@ CloneTower(towerId, x, y, wait := 0) {
                 cashX := mx + 69 
                 cashY := my - 59
                 
-                x1 := cashX - 20
-                y1 := cashY - 5
-                x2 := cashX + 10
-                y2 := cashY + 5
+                priceX1 := cashX - 20
+                priceY1 := cashY - 5
+                priceX2 := cashX + 10
+                priceY2 := cashY + 5
 
-                if PixelSearch(&Fx, &Fy, x1, y1, x2, y2, 0x99BFD4, 6) {
+                if PixelSearch(&Fx, &Fy, priceX1, priceY1, priceX2, priceY2, 0x99BFD4, 6) {
                     found := true
                     MouseClick
                     break 2
@@ -3064,10 +3440,12 @@ CloneTower(towerId, x, y, wait := 0) {
 
         Sleep 350
 
-        if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/no_cash_cloning.png") || ReadMessage(["don't", "have", "enough", "cash", "clone", "this"])) {
+        if (ImageSearch(&fx,&fy,bx1,by1,bx2,by2, "*Trans000000 *50 " A_WorkingDir "/Resources/no_cash_cloning.png") || ReadMessage(["don't", "have", "enough", "cash", "clone", "this"])) {
             LogToConsole("Failed to clone " towerId "! (no cash) Retrying again in 5 seconds...")
+            if (TowerRetryGiveUp("Cloning " towerId, retryStart))
+                return false
             canUseAbility := true
-            Sleep 4650
+            GameRetryWait(4650, () => (ImageSearch(&fx,&fy,bx1,by1,bx2,by2, "*Trans000000 *50 " A_WorkingDir "/Resources/no_cash_cloning.png") || ReadMessage(["don't", "have", "enough", "cash", "clone", "this"])))
             canUseAbility := false
             continue
         }
@@ -3075,12 +3453,14 @@ CloneTower(towerId, x, y, wait := 0) {
         openedUI := waitForTowerUI(,,500)
         if (openedUI) {
             LogToConsole("Failed to clone tower: accidentally opened upgrade ui! Retrying again..")
+            if (TowerRetryGiveUp("Cloning " towerId, retryStart))
+                return false
             Click(ScaleX(unfocusX), ScaleY(unfocusY))
             Sleep(500)
             continue
         }
 
-        MouseMove(x,y)
+        MouseMove(px, py)
         Sleep 100
         MouseClick()
 
@@ -3093,38 +3473,52 @@ CloneTower(towerId, x, y, wait := 0) {
 
         Sleep 100
 
-        if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "stunned"],,["need", "more", "to"],"\$|\d")) {
-            LogToConsole("Failed to clone " towerId "! (hacker is stunned) Retrying again in 5 seconds...")
+        ; First "cannot be placed" (without the red pixel, which also appears with the stun notice); then "stunned".
+        if (IsPlacementExplicitlyRejected(true)) {
+            placeFails += 1
+            if (placeFails >= 5) {
+                LogToConsole("Failed to clone " towerId ": cannot place there after 5 tries.")
+                TowerRetryCleanup()
+                return false
+            }
+            LogToConsole("Failed to clone " towerId "! (cannot place here!) Retrying again in 5 seconds...")
+            if (TowerRetryGiveUp("Cloning " towerId, retryStart))
+                return false
+            py := y + Random(-3, 3)
             canUseAbility := true
-            Sleep 4650
+            GameRetryWait(4650, () => IsPlacementExplicitlyRejected(true))
             canUseAbility := false
             continue
         }
 
-        if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/cannot_place_here.png") || ReadMessage(["cannot", "here", "hereg", "herd", "her", "here!", "cann", "cannd", "he", "h", "hed"],,["need", "more", "to"],"\$|\d")) {
-            LogToConsole("Failed to clone " towerId "! (cannot place here!) Retrying again in 5 seconds...")
+        if (ImageSearch(&fx,&fy,bx1,by1,bx2,by2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(, "stunn")) {
+            LogToConsole("Failed to clone " towerId "! (hacker is stunned) Retrying again in 5 seconds...")
+            if (TowerRetryGiveUp("Cloning " towerId, retryStart))
+                return false
             canUseAbility := true
-            Sleep 4650
+            GameRetryWait(4650, () => (ImageSearch(&fx,&fy,bx1,by1,bx2,by2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(, "stunn")))
             canUseAbility := false
             continue
-        } else {
-            LogToConsole("Successfully cloned tower " towerId ".")
-            break
         }
+
+        LogToConsole("Successfully cloned tower " towerId ".")
+        break
     }
 
     canUseAbility := true
 }
 
 BrawlerReposition(towerId, x, y) {
-    global Towers, unfocusX, unfocusY, LastOpenedTowerID, CancelPlacementKey, RepoKey, Recording
+    global Towers, unfocusX, unfocusY, LastOpenedTowerID, CancelPlacementKey, RepoKey, Recording, canUseAbility
 
     canUseAbility := false
 
+    retryStart := A_TickCount
     loop {
 
-        if (!Towers.Has(towerID)) {
+        if (!TowerPlaced(towerID)) {
             LogToConsole("Tower " towerID " not found!")
+            canUseAbility := true
             return false
         }
 
@@ -3152,7 +3546,7 @@ BrawlerReposition(towerId, x, y) {
                 attempts++
                 if (attempts > 30) {
                     LogToConsole("Tower " towerID " menu not found after 30 attempts, reloading...", true)
-                    SafeReload()
+                    SafeReload("BrawlerReposition: tower menu")
                 }
                 variation := Random(-4, 4)
                 Click(Towers[towerId].x, Towers[towerId].y + ScaleY(variation))
@@ -3174,7 +3568,11 @@ BrawlerReposition(towerId, x, y) {
 
         if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/reposition_cooldown.png") || ReadMessage(["reposition", "ability", "is on", "cooldown", "ility"])) {
             LogToConsole("Failed to reposition brawler! Retrying again in 4.5 seconds...")
-            Sleep 4500
+            if (TowerRetryGiveUp("Brawler reposition", retryStart))
+                return false
+            canUseAbility := true
+            GameRetryWait(4500, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/reposition_cooldown.png") || ReadMessage(["reposition", "ability", "is on", "cooldown", "ility"])))
+            canUseAbility := false
             continue
         }
 
@@ -3184,8 +3582,8 @@ BrawlerReposition(towerId, x, y) {
             placeattempts++
 
             if (placeattempts > 5) {
-                Send("{" CancelPlacementKey "}")
                 LogToConsole("Failed to reposition brawler :( ")
+                TowerRetryCleanup()
                 return false
             }
 
@@ -3197,7 +3595,7 @@ BrawlerReposition(towerId, x, y) {
 
             if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/cannot_place_here.png") || ReadMessage(["cannot", "here", "hereg", "herd", "her", "here!", "cann", "cannd", "he", "h", "hed"],,["need", "more", "to"],"\$|\d")) {
                 LogToConsole("Failed to reposition brawler: cannot place here! Retrying..")
-                Sleep 4400
+                GameRetryWait(4400, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/cannot_place_here.png") || ReadMessage(["cannot", "here", "hereg", "herd", "her", "here!", "cann", "cannd", "he", "h", "hed"],,["need", "more", "to"],"\$|\d")))
                 variation := Random(-3, 3)
                 py := y + variation
                 continue
@@ -3208,7 +3606,11 @@ BrawlerReposition(towerId, x, y) {
 
         if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "tower", "tmeer", "stunned"],,["need", "more", "to"],"\$|\d")) {
             LogToConsole("Failed to reposition brawler! Retrying again in 4.5 seconds...")
-            Sleep 4400
+            if (TowerRetryGiveUp("Brawler reposition", retryStart))
+                return false
+            canUseAbility := true
+            GameRetryWait(4400, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "tower", "tmeer", "stunned"],,["need", "more", "to"],"\$|\d")))
+            canUseAbility := false
             continue
         }
 
@@ -3223,10 +3625,10 @@ BrawlerReposition(towerId, x, y) {
 }
 
 ActivateRaiseTheDead(wait := 0) {
-    global CancelPlacementKey, LastOpenedTowerID, unfocusX, unfocusY, RaiseDeadKey, Recording
+    global CancelPlacementKey, LastOpenedTowerID, unfocusX, unfocusY, RaiseDeadKey, Recording, MatchTimescaleStep
 
     if (wait > 0 && !Recording) {
-        Sleep(wait)
+        Sleep(TimescaleStrategySleepMs(wait, MatchTimescaleStep))
     }
 
     SendEvent("{" CancelPlacementKey "}")
@@ -3572,6 +3974,7 @@ LoadStrategyFile(file) {
     }
 
     Commander := false
+    StratModRefreshSummary()
 
     StrategyWidth  := Integer(IniRead(file, "DO NOT EDIT", "width",  "1920"))
     StrategyHeight := Integer(IniRead(file, "DO NOT EDIT", "height", "1090"))
@@ -3704,6 +4107,8 @@ RunStrategy(stratFile := "", skipRestart := false) {
             JoinGame()
         }
     } else {
+        ; This branch does not go through CheckRestart: it consumes the watchdog notice here (Restart on Loss Streak).
+        lossRestartDue := LossRestartTakeDue(StateFile)
 
         closeRoblox_ := true
         if (GetRobloxHWND()){
@@ -3714,11 +4119,18 @@ RunStrategy(stratFile := "", skipRestart := false) {
                 if (play_btn.status = "success" && play_btn.score > 0.65) {
                     closeRoblox_ := false
                     break
-                } 
+                }
                 Sleep 150
             }
         }
-        
+
+        if (lossRestartDue && !MultiplayerEnabled) {
+            LogToConsole("Lost " LossRestartSettings(SettingsFile).at " matches in a row: restarting Roblox (Restart on Loss Streak).", true, false)
+            closeRoblox_ := true
+        } else if (lossRestartDue && MultiplayerEnabled) {
+            LogToConsole("Restart on Loss Streak is skipped in party mode.", true, false)
+        }
+
         if (closeRoblox_) {
             CloseRoblox()
             RunRoblox()
@@ -3755,7 +4167,9 @@ RunStrategy(stratFile := "", skipRestart := false) {
 PlayStrategy() {
     global canUseAbility, MultiplayerEnabled, StateFile, gamemap, difficulty
 
+    PhaseSet(StateFile, "match")
     BatchBeginMatch()
+    LobbyFailReset(StateFile)
     IniWrite(gamemap, StateFile, "Earnings", "Map")
     IniWrite(difficulty, StateFile, "Earnings", "Difficulty")
     IniWrite(A_TickCount, StateFile, "State", "TimeWhenStartedPlaying")
@@ -3763,11 +4177,15 @@ PlayStrategy() {
     if (MultiplayerEnabled) {
         SetTimer(checkCondition, 15000)
     }
+    SetTimer(WatchdogKeepAlive, 15000)
 
     i := 1
     while (i <= RecordedSteps.Length) {
         step := RecordedSteps[i]
         isMacroStep := RegExMatch(step, "i)^(Click|Send|Sleep)\s*\(")
+        ; not between raw steps: a Send may have left a tower in hand for the Click that follows
+        if !isMacroStep
+            KeepChatClosed()
 
         if RegExMatch(step, "i)UpgradeTower\s*\(\s*([^,]+?)\s*(?:,\s*(false|true)\s*)?(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?\s*\)", &m) {
             currentID    := Trim(m[1])
@@ -3779,6 +4197,11 @@ PlayStrategy() {
             while (lookAhead <= RecordedSteps.Length) {
                 nextStep := RecordedSteps[lookAhead]
                 if RegExMatch(nextStep, "i)UpgradeTower\s*\(\s*" currentID "\s*(?:,\s*(?:false|true)\s*)?(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?\s*\)", &mN) {
+                    ; An upgrade on another path, or with a different effective pathLevel (4 by default) when there is a path, is not bought the same way: it ends the group.
+                    nextPath := (mN[2] != "") ? Integer(mN[2]) : 0
+                    nextPathLevel := (mN[3] != "") ? Integer(mN[3]) : 4
+                    if (nextPath != currentPath || (nextPath != 0 && nextPathLevel != currentpathLevel))
+                        break
                     countUpgrades += (mN[1] != "") ? Integer(mN[1]) : 1
                     lookAhead++
                 } else {
@@ -3786,18 +4209,30 @@ PlayStrategy() {
                 }
             }
 
+            ; -1 (stalled, see UpgradeTower) is truthy on purpose: the whole group is skipped, not just its first line.
             success := UpgradeTower(currentID, false, countUpgrades, currentPath, currentpathLevel)
             i := success ? lookAhead : i + 1
         } else if RegExMatch(step, "i)SetDJTrack\s*\(\s*([^\s,)]+)\s*\)", &t) {
-            SetDJTrack(t[1])
+            try {
+                SetDJTrack(t[1])
+            } catch Error as e {
+                canUseAbility := true
+                LogToConsole("ERROR executing step " . i . ": " . step . " '" . e.Message . "' ")
+            }
             i++
         } else if RegExMatch(step, "i)SpawnTower\s*\(.*\)") {
-            ExecuteStep(step)
+            try {
+                ExecuteStep(step)
+            } catch Error as e {
+                canUseAbility := true
+                LogToConsole("ERROR executing step " . i . ": " . step . " '" . e.Message . "' ")
+            }
             i++
         } else {
             try {
                 ExecuteStep(step)
             } catch Error as e { 
+                canUseAbility := true
                 LogToConsole("ERROR executing step " . i . ": " . step . " '" . e.Message . "' ")
             }
             i++
@@ -3806,6 +4241,14 @@ PlayStrategy() {
 
     Click(ScaleX(unfocusX), ScaleY(unfocusY))
     LogToConsole("All strategy steps completed...")
+    try {
+        if TimescaleEndBoostWanted(TimescaleBoostAfterSteps, MatchTimescaleStep)
+            SetTimescale("2x")
+        else if (TimescaleBoostAfterSteps = 1 && IsInteger(MatchTimescaleStep) && MatchTimescaleStep < 0)
+            LogToConsole("Skipped 2x after last step (timescale ticket not active in this match)")
+    } catch Error as e {
+        LogToConsole("ERROR setting 2x after last step: '" . e.Message . "'")
+    }
     Loop {
         canUseAbility := true
         LastOpenedTowerID := ""
@@ -3821,6 +4264,37 @@ ExecuteStep(step) {
     step := Trim(step)
     if (step = "")
         return
+    if TimescaleParseStep(step, &tsValue) {
+        SetTimescale(tsValue)
+        return
+    }
+    if RegExMatch(step, "i)^PursuitPatrol\s*\(\s*([^,]+?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$", &m) {
+        PursuitPatrol(Trim(m[1]), sX(Integer(m[2]), StrategyWidth), sY(Integer(m[3]), StrategyHeight))
+        return
+    }
+    if RegExMatch(step, "i)^EnforcerReposition\s*\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$", &m) {
+        EnforcerReposition(Trim(m[1]), Trim(m[2]), sX(Integer(m[3]), StrategyWidth), sY(Integer(m[4]), StrategyHeight))
+        return
+    }
+    if RegExMatch(step, "i)^ActivateEnforcerVan\s*\(\s*(\d*)\s*\)$", &m) {
+        ActivateEnforcerVan((m[1] != "") ? Integer(m[1]) : 0)
+        return
+    }
+    if SpatialMalformedStep(step) {
+        LogToConsole("Spatial step ignored (malformed): " step)
+        return
+    }
+    ; UseAbility(...): before the unanchored searches below, so a line that starts with it is never taken by another command.
+    abilityVerdict := AbilityParseStep(step, &ability)
+    if (abilityVerdict = "ok") {
+        UseAbility(ability.entry, ability.hasPoint, ability.hasPoint ? sX(ability.x, StrategyWidth) : 0,
+            ability.hasPoint ? sY(ability.y, StrategyHeight) : 0, ability.waitMs)
+        return
+    }
+    if (abilityVerdict = "malformed") {
+        LogToConsole("Ability step ignored (malformed): " step)
+        return
+    }
     if RegExMatch(step, "i)SpawnTower\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d)\s*,\s*(.*?)\s*\)", &m) {
         SpawnTower(m[1], m[2], m[3], Trim(m[4]))
         return
@@ -3875,13 +4349,13 @@ ExecuteStep(step) {
         return
     }
     if RegExMatch(step, 'i)^Send\s*\(\s*"([^"]+)"\s*,\s*hold:=(\d+)\s*\)$', &m) {
-        SendEvent("{" m[1] " down}")
+        HoldInput(m[1])
         HyperSleep(Integer(m[2]))
-        SendEvent("{" m[1] " up}")
+        ReleaseInput(m[1])
         return
     }
     if RegExMatch(step, "i)^Sleep\s*\(\s*(\d+)\s*\)$", &m) {
-        Sleep(Integer(m[1]))
+        Sleep(TimescaleStrategySleepMs(Integer(m[1]), MatchTimescaleStep))
         return
     }
     if RegExMatch(step, "i)Commander\s*:=\s*true") {
@@ -3896,15 +4370,16 @@ ExecuteStep(step) {
 
 LowerGraphics() {
     ActivateRoblox()
-    SendEvent("{SC02A down}")
+    HoldInput("SC02A")
     Loop 10 {
         SendEvent("{SC044}")
         Sleep(20)
     }
-    SendEvent("{SC02A up}")
+    ReleaseInput("SC02A")
 }
 
 EquipTowers(towers, strict := false) {
+    PhaseSet(StateFile, "equip")
     getRobloxPos(,,&rw,&rh)
 
     LogToConsole("Equipping towers: " towers)
@@ -3925,7 +4400,7 @@ EquipTowers(towers, strict := false) {
         H := rh - 0
 
         Loop {
-            resItems := AdvancedImageSearch("Resources\items.png", 0, 0, W, H)
+            resItems := AdvancedImageSearch("Resources\items.png", 0, 0, W, H, 0.3, 1.1, 0.025)
             if (resItems.status == "success" && resItems.score > 0.56) {
                 fx := resItems.x
                 fy := resItems.y
@@ -3976,7 +4451,7 @@ EquipTowers(towers, strict := false) {
     if (!openedMenu) {
         LogToConsole("Failed to equip towers! The macro can't see the towers menu! Reloading...", true, false)
         Sleep(400)
-        SafeReload()
+        LobbyFail("EquipTowers")
         return
     }
 
@@ -4194,11 +4669,36 @@ EquipTowers(towers, strict := false) {
     IniWrite(1, StateFile, "State", "Equipped")
 }
 
+; Clean Roblox restart: new watchdog, closes and reopens Roblox, equips the towers if needed and joins the match.
+CleanRestartRoblox(shouldEquip) {
+    global IsRestarting, requiredTowers, AutoEquip
+
+    startWatchdog()
+    IsRestarting := false
+    CloseRoblox()
+    RunRoblox()
+    if (shouldEquip && AutoEquip && !BatchUsesLobbyEquip())
+        EquipTowers(requiredTowers)
+    JoinGame()
+}
+
 CheckRestart() {
     global IsRestarting, difficulty, UseRestartBtn, UsePlayAgainBtn, CollectPlaytimeRewards, requiredTowers, AutoEquip
 
+    ; Watchdog notice (Restart on Loss Streak): single-use read, it must always be consumed.
+    lossRestartDue := LossRestartTakeDue(StateFile)
+
     shouldCollectRewards := (CollectPlaytimeRewards = "1" || CollectPlaytimeRewards = 1) && CheckDailyRewardTime() && (AutorunStartTime = 0 || (A_TickCount - AutorunStartTime) > 300000)
     shouldEquip := !Number(IniRead(StateFile, "State", "Equipped", 0))
+
+    if (lossRestartDue) {
+        if (!MultiplayerEnabled) {
+            LogToConsole("Lost " LossRestartSettings(SettingsFile).at " matches in a row: restarting Roblox (Restart on Loss Streak).", true, false)
+            CleanRestartRoblox(shouldEquip)
+            return
+        }
+        LogToConsole("Restart on Loss Streak is skipped in party mode.", true, false)
+    }
 
     nextTower := BatchXPActiveTower(SettingsFile)
     equippedTower := IniRead(StateFile, "TowerXP", "Active", "")
@@ -4313,20 +4813,15 @@ CheckRestart() {
         }
     }
 
-    startWatchdog()
-    IsRestarting := false
-    CloseRoblox()
-    RunRoblox()
-    if (shouldEquip && AutoEquip && !BatchUsesLobbyEquip()) {
-        if !BatchUsesLobbyEquip()
-            EquipTowers(requiredTowers)
-    }
-    JoinGame()
+    CleanRestartRoblox(shouldEquip)
 }
 
 RunRoblox(doReload := true) {
     global VipLink, UseVipServer
     PlaceID := "3260590327"
+    ; A freshly opened Roblox starts the consecutive-loss count from zero.
+    LossRestartReset(StateFile)
+    PhaseSet(StateFile, "launch")
 
     Loop {
         if ((UseVipServer = "1" || UseVipServer = 1) && VipLink != "") {
@@ -4359,14 +4854,16 @@ RunRoblox(doReload := true) {
         }
         if (!robloxopened && doReload) {
             LogToConsole("Roblox not started after 1 minute! Reloading...", true)
-            SafeReload()
+            LobbyFail("RunRoblox: Roblox will not open")
         } else if (!robloxopened && !doReload) {
             return false
         }
         ActivateRoblox()
         ExitFullScreen()
-        WinMinimize "Roblox"
-        WinMaximize "Roblox"
+        if (hRoblox := RobloxTopHwnd()) {
+            try WinMinimize("ahk_id " hRoblox)
+            try WinMaximize("ahk_id " hRoblox)
+        }
         ActivateRoblox()
 
         SetTimer(CheckPopups, 5000)
@@ -4374,11 +4871,13 @@ RunRoblox(doReload := true) {
         startTime := A_TickCount
         getRobloxPos(,,&w,&h)
         Loop {
+            if (!RunningStrategy)
+                return false
             ActivateRoblox()
 
             if (A_TickCount - startTime > 60000) {
                 if (doReload) {
-                    SafeReload()
+                    LobbyFail("RunRoblox: no Play button")
                 } else {
                     return false
                 }
@@ -4396,14 +4895,16 @@ RunRoblox(doReload := true) {
 }
 
 ExitFullScreen() {
-    if WinExist("Roblox ahk_exe RobloxPlayerBeta.exe") || WinExist("Roblox ahk_exe ApplicationFrameHost.exe") {
+    if (hRoblox := RobloxTopHwnd()) {
         ActivateRoblox()
-        style := WinGetStyle("Roblox")
-        if !(style & 0xC00000) {
-            SendEvent("{F11}")
-            Sleep(500)
+        try {
+            style := WinGetStyle("ahk_id " hRoblox)
+            if !(style & 0xC00000) && IsRobloxActive() {
+                SendEvent("{F11}")
+                Sleep(500)
+            }
+            WinRestore("ahk_id " hRoblox)
         }
-        WinRestore "Roblox"
         ActivateRoblox()
     }
 }
@@ -4422,14 +4923,14 @@ CloseRoblox() {
 			send "{" SC_Esc "}{" SC_L "}{" SC_Enter "}"
 			SetKeyDelay PrevKeyDelay
 		}
-		try WinClose "Roblox"
-		Sleep 500
-		try WinClose "Roblox"
-		Sleep 4500 
+		CloseRobloxWindow(5000)
 	}
 	
-	for p in ComObjGet("winmgmts:").ExecQuery("SELECT * FROM Win32_Process WHERE Name LIKE '%Roblox%' OR CommandLine LIKE '%ROBLOXCORPORATION%'")
-		ProcessClose p.ProcessID
+	try {
+		for p in ComObjGet("winmgmts:").ExecQuery("SELECT ProcessId, Name FROM Win32_Process WHERE Name LIKE 'Roblox%'")
+			if RobloxShouldKill(p.Name)
+				ProcessClose p.ProcessID
+	}
 }
 
 resetCharacter() {
@@ -4479,6 +4980,7 @@ SwitchToNextStrategy(&stratName) {
 
 WaitForLobbyLoad() {
     global difficulty, MultiplayerEnabled, PlayerRole
+    PhaseSet(StateFile, "lobbyload")
 
     SetTimer(CheckPopups, 0)
 
@@ -4486,9 +4988,13 @@ WaitForLobbyLoad() {
     if (difficulty != "Pizza Party" && difficulty != "Badlands II" && difficulty != "Polluted Wasteland II") {
         Sleep(6000)
         Loop {
+            if (!RunningStrategy)
+                return
             if (A_TickCount - startTime > 60000) {
+                ; The watchdog would count the same failure when it sees Roblox disappear.
+                KillSubmacros()
                 CloseRoblox()
-                SafeReload()
+                LobbyFail("WaitForLobbyLoad")
             }
             getRobloxPos(,,&w,&h)
             res := AdvancedImageSearch("Resources/Ready.png", Round(w * 0.25), Round(h * 0.66), Round(w * 0.5), Round(h * 0.34), 0.6, 1.7)
@@ -4500,6 +5006,7 @@ WaitForLobbyLoad() {
         if (!MultiplayerEnabled || PlayerRole = "Host") {
             SelectMap(res.x, res.y)
         } else {
+            KeepChatClosed()
             Click(Round(w*0.5), res.y)
             Sleep 250
             Click(Round(w*0.6), res.y)
@@ -4510,18 +5017,22 @@ WaitForLobbyLoad() {
 }
 
 JoinGame() {
+    PhaseSet(StateFile, "equip")
     if !BatchPrepareJoin() {
         LogToConsole("Could not prepare the farming loadout. Check the preset, Abstract slot and rotation settings.")
         StopStrategy()
         ExitApp()
     }
     global SendCurrenciesEnabled, WebhookEnabled, difficulty, CollectPlaytimeRewards, PlayerRole, MultiplayerEnabled
+    PhaseSet(StateFile, "join")
     getRobloxPos(,, &w, &h)
 
     startTime := A_TickCount
     Loop {
+        if (!RunningStrategy)
+            return
         if (A_TickCount - startTime > 80000) { 
-            SafeReload()
+            LobbyFail("JoinGame: Play button")
             break
         }
 
@@ -4560,72 +5071,48 @@ JoinGame() {
     }
     Sleep(500)
 
-    startTime := A_TickCount
-    modeImg := ""
-
-    if (difficulty = "Pizza Party" || difficulty = "Badlands II" || difficulty = "Polluted Wasteland II") {
+    modeImg := "Survival.png"
+    if (difficulty = "Pizza Party" || difficulty = "Badlands II" || difficulty = "Polluted Wasteland II")
         modeImg := "SpecialMode.png"
-    } else {
-        modeImg := "Survival.png"
-    }
 
-    if modeImg != "" {
-        getRobloxPos(,, &w, &h)
-        Loop {
-            if (A_TickCount - startTime > 20000) {
-                newStartTime := A_TickCount
-                res := AdvancedImageSearch("Resources\Play.png", x1, y1, x2, y2)
-                if (res.status == "success" && res.score > 0.65) {   
-                    Click(res.x, res.y)
-                    startTime := A_TickCount
-                } else {
-                    if (A_TickCount - newStartTime > 40000) {
-                        SafeReload()
-                        break
-                    }
-                }
-            }
-
-            res := AdvancedImageSearch("Resources/" modeImg, 0, 0, w, h)
-            if (res.status = "success" && res.score >= 0.67) {
-                Click(res.x, res.y)
-                break 
-            }
-            Sleep(100)
-        }
+    ; Absolute 45 s deadline per step. If Play is still visible after 20 s it is pressed again (at most 2 times).
+    replay := {afterMs: 20000, everyMs: 20000, max: 2, action: () => JoinRetryPlay(x1, y1, x2, y2)}
+    cancelled := () => !RunningStrategy
+    first := LobbyWait({timeoutMs: 45000, cancelled: cancelled, retry: replay
+        , targets: [{name: "mode", find: () => JoinFindImage("Resources/" modeImg, 0.67)}
+        , {name: "difficulty", find: () => JoinFindImage("Resources/" difficulty ".png", 0.7)}]})
+    if (first.status = "cancelled")
+        return
+    if (first.status = "timeout")
+        LobbyFail("JoinGame: mode")
+    if (first.name = "mode") {
+        LogToConsole("JoinGame: mode card detected (score " Round(first.match.score, 2) ")")
+        Click(first.match.x, first.match.y)
         Sleep(300)
-    }
-
-    startTime := A_TickCount
-    Loop {
-        getRobloxPos(,, &w, &h)
-        if (A_TickCount - startTime > 20000) {
-            newStartTime := A_TickCount
-            res := AdvancedImageSearch("Resources\Play.png", x1, y1, x2, y2)
-            if (res.status == "success" && res.score > 0.7) {   
-                Click(res.x, res.y)
-                startTime := A_TickCount
-            } else {
-                if (A_TickCount - newStartTime > 40000) {
-                    SafeReload()
-                    break
-                }
-            }
-        }
-        res := AdvancedImageSearch("Resources/" difficulty ".png", 0, 0, w, h)
-        if (res.status = "success" && res.score >= 0.7) {
-            Click(res.x, res.y)
-            break 
-        }
-        Sleep(100)
+        ScrollMapList()
+        if (!RunningStrategy)
+            return
+        second := LobbyWait({timeoutMs: 45000, cancelled: cancelled, retry: replay
+            , targets: [{name: "difficulty", find: () => JoinFindImage("Resources/" difficulty ".png", 0.7)}]})
+        if (second.status = "cancelled")
+            return
+        if (second.status = "timeout")
+            LobbyFail("JoinGame: difficulty " difficulty)
+        LogToConsole("JoinGame: difficulty detected after the mode (score " Round(second.match.score, 2) ")")
+        Click(second.match.x, second.match.y)
+    } else {
+        LogToConsole("JoinGame: direct difficulty, no mode card (score " Round(first.match.score, 2) ")")
+        Click(first.match.x, first.match.y)
     }
     Sleep(300)
 
     startTime := A_TickCount
     Loop {
+        if (!RunningStrategy)
+            return
         getRobloxPos(,, &w, &h)
         if (A_TickCount - startTime > 40000) { 
-            SafeReload()
+            LobbyFail("JoinGame: match type")
             break
         }
         if (!MultiplayerEnabled) {
@@ -4664,6 +5151,45 @@ JoinGame() {
     WaitForLobbyLoad()
 }
 
+; Scrolls the wheel down to bring the difficulty card into view (checkbox "Scroll Down for Map").
+; Waits ScrollDelay (game mode window, slow PCs) with a deadline and cancelable with F2. Only sends the
+; wheel if Roblox is the active window; otherwise the scroll is skipped and the next search decides. Never reloads.
+ScrollMapList() {
+    global ScrollDownForMap, ScrollDownAmount, ScrollDelay, RunningStrategy
+    if (!ScrollDownForMap)
+        return
+    waited := LobbyWait({timeoutMs: ClampScrollDelay(ScrollDelay), cancelled: () => !RunningStrategy, targets: []})
+    if (waited.status = "cancelled" || !RunningStrategy)
+        return
+    if (!IsRobloxActive() && !ActivateRoblox()) {
+        LogToConsole("Scroll Down for Map: Roblox is not the active window, skipping the scroll.", true, false)
+        return
+    }
+    getRobloxPos(,, &w, &h)
+    if (w <= 0 || h <= 0)
+        return
+    MouseMove(Round(w * 0.5), Round(h * 0.5))
+    if (!RunningStrategy || !IsRobloxActive())
+        return
+    Send("{WheelDown " ClampScrollAmount(ScrollDownAmount) "}")
+    ; Pause so the scrolling finishes before searching for the card.
+    LobbyWait({timeoutMs: 500, cancelled: () => !RunningStrategy, targets: []})
+}
+
+JoinFindImage(img, minScore) {
+    getRobloxPos(,, &w, &h)
+    res := AdvancedImageSearch(img, 0, 0, w, h)
+    return (res.status = "success" && res.score >= minScore) ? res : 0
+}
+
+JoinRetryPlay(x1, y1, x2, y2) {
+    res := AdvancedImageSearch("Resources\Play.png", x1, y1, x2, y2)
+    if (res.status = "success" && res.score > 0.65) {
+        LogToConsole("JoinGame: Play is still visible, pressing it again.")
+        Click(res.x, res.y)
+    }
+}
+
 CreateParty(x, y) {
     global PartyMembers
     StartTime := A_TickCount
@@ -4671,13 +5197,15 @@ CreateParty(x, y) {
     CloseY := 0
 
     Loop {
+        if (!RunningStrategy)
+            return
         Click(x+200, y)
 
         InnerStartTime := A_TickCount
 
         if (A_TickCount - StartTime > 10000) {
             LogToConsole("Failed to Create Party: The macro can't see the menu!", true)
-            SafeReload()
+            LobbyFail("CreateParty: menu")
         }
 
         getRobloxPos(,,&w,&h)
@@ -4705,7 +5233,7 @@ CreateParty(x, y) {
         LogToConsole("Successfully created the party")
     } else {
         LogToConsole("Failed to Create Party: The macro can't see the create party button!", true)
-        SafeReload()
+        LobbyFail("CreateParty: create button")
     }
 
     Sleep 300
@@ -4743,7 +5271,7 @@ CreateParty(x, y) {
 
     if (!invited) {
         LogToConsole("Failed to Create Party: The macro can't see the search_bar!", true)
-        SafeReload()
+        LobbyFail("CreateParty: search bar")
     }
 
     Sleep 300
@@ -4761,8 +5289,17 @@ CreateParty(x, y) {
     sy := Round(h*0.1)
 
     waitStartTime := A_TickCount
+    guestWaitStart := A_TickCount
 
     Loop {
+        if (!RunningStrategy) {
+            SetTimer(CancelInviteIfAppeared, 0)
+            return
+        }
+        if (A_TickCount - guestWaitStart > 300000) {
+            LogToConsole("Failed to Create Party: the guests did not join within 5 minutes!", true)
+            LobbyFail("CreateParty: guests")
+        }
         x_btn := AdvancedImageSearch("Resources\x.png", Round(w*0.25), sy, Round(w*0.25), Round(h*0.75) - sy)
         if (x_btn.score > 0.7) {
 
@@ -4827,13 +5364,15 @@ AcceptInvite(x, y) {
     CloseX := 0
     CloseY := 0
     Loop {
+        if (!RunningStrategy)
+            return
         Click(x+200, y)
 
         InnerStartTime := A_TickCount
 
         if (A_TickCount - StartTime > 15000) {
             LogToConsole("Failed to Create Party: The macro can't see the menu!", true)
-            SafeReload()
+            LobbyFail("AcceptInvite: menu")
         }
 
         getRobloxPos(,,&w,&h)
@@ -4875,7 +5414,7 @@ AcceptInvite(x, y) {
     if (!clickedInviteBtn) {
         LogToConsole("Failed to Accept Invite: The macro can't see the invites button!", true)
         Sleep 300
-        SafeReload()
+        LobbyFail("AcceptInvite: invites button")
     }
 
     invited := false
@@ -4893,6 +5432,8 @@ AcceptInvite(x, y) {
 
     InnerStartTime := A_TickCount
     Loop {
+        if (!RunningStrategy)
+            return
         LogToConsole("Waiting for an invite from host: " HostName "...")
         accept_btn := AdvancedImageSearch("Resources\accept_invite.png", Round(w*0.25), Round(h*0.1), Round(w*0.5), Round(h*0.3))
         if (accept_btn.score > 0.66) {
@@ -4904,7 +5445,7 @@ AcceptInvite(x, y) {
         }
         if (A_TickCount - InnerStartTime > 180000) { 
             LogToConsole("Didn't receive an invite from the host within 3 minutes! Reloading the script and rejoining...", true)
-            SafeReload()
+            LobbyFail("AcceptInvite: no invite")
         }
         Sleep 5000
     }
@@ -4952,18 +5493,19 @@ checkCondition(*) {
         if (LeaveCondition = "All") {
             LogToConsole("All players are gone! Closing roblox and reloading the macro...", true)
             CloseRoblox()
-            SafeReload()
+            SafeReload("checkCondition: everyone left")
         }
     } else {
         LogToConsole("Someone has just left! Closing roblox and reloading the macro...", true)
         CloseRoblox()
-        SafeReload()
+        SafeReload("checkCondition: someone left")
     }
 
 }
 
 SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
-    global gamemap, difficulty, modifiers, CheckTheMap, LegacyMode
+    global gamemap, difficulty, modifiers, CheckTheMap, LegacyMode, HardcoreMapSelection
+    PhaseSet(StateFile, "selectmap")
 
     getRobloxPos(,,&w,&h)
     readyX := Round(w*0.5)
@@ -4972,7 +5514,10 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
     Sleep(100)
     closeChat()
 
-    if (difficulty = "Hardcore" || difficulty = "Voidcore") {
+    ; With the "Map selection for Hardcore" checkbox off, the normal selector is also used in Hardcore/Voidcore.
+    useSlotSelect := (difficulty = "Hardcore" || difficulty = "Voidcore") && HardcoreMapSelection
+
+    if (useSlotSelect) {
         If (!LegacyMode) {
             image := A_WorkingDir "/Resources/map_selection.png"
 
@@ -4990,15 +5535,15 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
 
             if (!foundObject) {
                 LogToConsole("Wrong camera position!")
-                SendEvent("{Left down}")
+                HoldInput("Left")
                 Sleep(1500) 
-                SendEvent("{Left up}")
+                ReleaseInput("Left")
                 Sleep(50)
             }
         }
     }
 
-    if (difficulty = "Hardcore" || difficulty = "Voidcore") {
+    if (useSlotSelect) {
         attempts := 0
 
         Sleep(300)
@@ -5008,9 +5553,9 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
             Sleep(200)
             ActivateRoblox()
             Sleep(600)
-            SendEvent("{sc011 down}")  
+            HoldInput("sc011")  
             Sleep(3550)
-            SendEvent("{sc011 up}")
+            ReleaseInput("sc011")
             Sleep(300)
 
             LogToConsole("Trying to find: " gamemap ". Please wait..")
@@ -5043,7 +5588,7 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
             
             if (attempts >= 5) {
                 LogToConsole("Map is not found after 5 attempts! Reloading...", true)
-                SafeReload()
+                LobbyFail("SelectMap: map not found")
             }
 
             if (FoundSlot = 0) {
@@ -5051,9 +5596,9 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
                 resetCharacter()
                 Sleep(8000)
                 attempts++
-                SendEvent("{Left down}")
+                HoldInput("Left")
                 Sleep(1500) 
-                SendEvent("{Left up}")
+                ReleaseInput("Left")
                 Sleep(50)
                 continue
             } else {
@@ -5066,39 +5611,39 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
         ActivateRoblox()
         Sleep(100)
 
-        SendEvent("{sc011 down}")  
+        HoldInput("sc011")  
         HyperSleep(400)
-        SendEvent("{sc011 up}")
+        ReleaseInput("sc011")
         Sleep(200)
 
         if (FoundSlot = 1) { 
-            SendEvent("{sc01e down}")
+            HoldInput("sc01e")
             Sleep(1400)
-            SendEvent("{sc01e up}")
+            ReleaseInput("sc01e")
             Sleep(600) 
         } else if (FoundSlot = 2) { 
-            SendEvent("{sc01e down}")
+            HoldInput("sc01e")
             Sleep(500)
-            SendEvent("{sc01e up}")
+            ReleaseInput("sc01e")
             Sleep(600) 
         } else if (FoundSlot = 3) { 
-            SendEvent("{sc020 down}")
+            HoldInput("sc020")
             Sleep(500)
-            SendEvent("{sc020 up}")
+            ReleaseInput("sc020")
             Sleep(600) 
         } else if (FoundSlot = 4) { 
-            SendEvent("{sc020 down}")
+            HoldInput("sc020")
             Sleep(1400)
-            SendEvent("{sc020 up}")
+            ReleaseInput("sc020")
             Sleep(600) 
         }
 
         if (modifiers != "")
             ApplyModifiers()
 
-        SendEvent("{sc012 down}")  
+        HoldInput("sc012")  
         Sleep(1000)
-        SendEvent("{sc012 up}")
+        ReleaseInput("sc012")
         Sleep(100)
     } else {
         voteConfirmed := false
@@ -5111,21 +5656,21 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
             getRobloxPos(,,&w,&h)
             ActivateRoblox()
             Sleep(150)
-            SendEvent("{sc01f down}") 
+            HoldInput("sc01f") 
             Sleep(1900)
-            SendEvent("{sc01f up}")
+            ReleaseInput("sc01f")
             Sleep(700)
-            SendEvent("{sc01e down}") 
+            HoldInput("sc01e") 
             Sleep(1800)
-            SendEvent("{sc01e up}")
+            ReleaseInput("sc01e")
             Sleep(700)
 
             if !FindVoteBoardPrompt(w, h)
                 continue
 
-            SendEvent("{sc012 down}") 
+            HoldInput("sc012") 
             Sleep(1000)
-            SendEvent("{sc012 up}")
+            ReleaseInput("sc012")
             Sleep(500)
 
             foundsearchbar := false
@@ -5151,7 +5696,7 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
 
             if (!foundsearchbar) {
                 LogToConsole("Can not found the search bar in the override map menu! Reloading..", true)
-                SafeReload()
+                LobbyFail("SelectMap: search bar")
                 return 
             }        
 
@@ -5161,7 +5706,12 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
             } else {
                 SendText(gamemap)
             }
+            vetoCount := 0
+            maxVetos := 6
+            vetoExhausted := false
             Loop {
+                if (!RunningStrategy)
+                    return
                 Sleep(300)
                 if (InArray(SpecialMaps, gamemap)) {
                     SelectionICON := AdvancedImageSearch("Resources/Maps/" gamemap "_Selection.png", Round(w*0.1),0,Round(w*0.7),h,0.5,1.5)
@@ -5185,6 +5735,14 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
                         break
                     }
 
+                    ; The notice may disappear before the read below: it is also read here, while waiting for the green.
+                    ; Requires "rotation" (tolerates OCR readings like "rotatlon" or "rota tion") plus "already" or
+                    ; "current" ("You already voted" is not enough). If it shows up, it is noted but the loop is not cut: the second pass still looks for the green and, if it appears, wins (changedMap).
+                    ; Once the notice is noted it is not read again.
+                    if (!alrinRotation && ReadMessage(["already", "current"], "rota\s*t")) {
+                        alrinRotation := true
+                    }
+
                     Sleep(200)
                 }
 
@@ -5192,7 +5750,13 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
                     break
                 }
 
-                if (ReadMessage(["already", "current", "rotation"])) {
+                if (alrinRotation || ReadMessage(["already", "current"], "rota\s*t")) {
+                    if (vetoCount >= maxVetos) {
+                        LogToConsole(gamemap " is still in the current rotation after " maxVetos " vetoes. Giving up this attempt.", true)
+                        vetoExhausted := true
+                        break
+                    }
+                    vetoCount += 1
                     LogToConsole(gamemap " is already in the current rotation. Clicking veto..", true)
                     resVeto := AdvancedImageSearch("Resources\Veto.png", 0, 0, w, h,0.5,1.5)
                     if (resVeto.status == "success" && resVeto.score > 0.65) {
@@ -5205,9 +5769,9 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
                         MouseClick
                     }
                     Sleep(300)
-                    Send("{" SC_E " down}")
+                    HoldInput(SC_E)
                     Sleep(760)
-                    Send("{" SC_E " up}")
+                    ReleaseInput(SC_E)
 
                     alrinRotation := false
                     Sleep(400)
@@ -5216,11 +5780,13 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
 
                 if (!changedMap) {
                     LogToConsole("Failed to change the map to " gamemap, true)
-                    SafeReload()
+                    LobbyFail("SelectMap: map change")
                 } else {
                     break
                 }
             }
+            if (vetoExhausted)
+                LobbyFail("SelectMap: map still in rotation after " maxVetos " vetoes")
 
             if (modifiers != "")
                 ApplyModifiers()
@@ -5228,17 +5794,17 @@ SelectMap(readyX := ScaleX(963), readyY := ScaleY(838)) {
             Sleep(200)
             ActivateRoblox()
             Sleep(100)
-            SendEvent("{sc020 down}") 
+            HoldInput("sc020") 
             Sleep(1800)
-            SendEvent("{sc020 up}")
+            ReleaseInput("sc020")
             Sleep(200)
-            SendEvent("{sc01f down}") 
+            HoldInput("sc01f") 
             Sleep(1680)
-            SendEvent("{sc01f up}")
+            ReleaseInput("sc01f")
             Sleep(300)
-            SendEvent("{sc020 down}") 
+            HoldInput("sc020") 
             Sleep(1500)
-            SendEvent("{sc020 up}")
+            ReleaseInput("sc020")
             Sleep(600)
             if !FindVoteBoardPrompt(w, h, true) {
                 LogToConsole("Map vote was not confirmed. Retrying the vote board.", true)
@@ -5271,9 +5837,9 @@ FindVoteBoardPrompt(w, h, castVote := false) {
             if (prompt.status = "success" && prompt.score >= 0.7) {
                 if !castVote
                     return true
-                SendEvent("{sc012 down}")
+                HoldInput("sc012")
                 Sleep(800)
-                SendEvent("{sc012 up}")
+                ReleaseInput("sc012")
                 if WaitForMapVoteTimer(w, h)
                     return true
                 break
@@ -5283,9 +5849,9 @@ FindVoteBoardPrompt(w, h, castVote := false) {
         if moves.Has(A_Index) {
             move := moves[A_Index]
             LogToConsole(promptName " E interaction not confirmed. Nudging " move[3] ".", true)
-            SendEvent("{" move[1] " down}")
+            HoldInput(move[1])
             Sleep(move[2])
-            SendEvent("{" move[1] " up}")
+            ReleaseInput(move[1])
             Sleep(150)
         }
     }
@@ -5359,7 +5925,7 @@ CheckTheMapF() {
         if (!FoundMap) {
             LogToConsole("Can't detect the map! Reloading script...", true)
             Sleep 300
-            SafeReload()
+            LobbyFail("CheckTheMapF")
         }
         return FoundMap
     }
@@ -5419,8 +5985,23 @@ ApplyModifiers() {
 
 ClickReady() {
     global readyX, readyY
+    PhaseSet(StateFile, "ready")
+    maxClicks := 15
+    clicks := 0
 
     Loop {
+        if (!RunningStrategy)
+            return
+        if (clicks >= maxClicks) {
+            LogToConsole("The ready button was clicked " maxClicks " times and the match did not start.", true)
+            LobbyFail("ClickReady")
+        }
+        clicks += 1
+        ; Without Roblox in front, a click would land on another window.
+        if (!ActivateRoblox()) {
+            Sleep(500)
+            continue
+        }
         MouseMove(readyX, readyY)
         Sleep 50
         MouseClick()
@@ -5428,6 +6009,12 @@ ClickReady() {
 
         getRobloxPos(,,&w,&h)
         readyc := AdvancedImageSearch("Resources/ready_gs.png",Round(w * 0.25), Round(h * 0.08), Round(w * 0.5), Round(h * 0.34))
+        if (!IsRobloxActive()) {
+            ; Without Roblox in front, the search looks at another window: it does not prove the match started.
+            ; With Roblox in front, a missing button ("failed"/"error") does mean the match started.
+            LogToConsole("Could not check the ready button (Roblox is not the active window), retrying...")
+            continue
+        }
         if !(readyc.score > 0.7) {
             LogToConsole("Successfully started the match by clicking the ready button.")
             break
@@ -5446,10 +6033,12 @@ ClickReady() {
 
 waitReady() {
     global readyX, readyY, MultiplayerEnabled, PlayerRole
+    PhaseSet(StateFile, "ready")
     start := A_TickCount
-    getRobloxPos(&x, &y, &w, &h)
     KillSubmacros()
     Loop {
+        if (!RunningStrategy)
+            return
         wt := 40000
         if (MultiplayerEnabled && PlayerRole = "Member") {
             wt := 90000
@@ -5457,8 +6046,11 @@ waitReady() {
         If (A_TickCount - start > wt) {
             LogToConsole("The ready button hasn't appeared for too long! Reloading the script...", true)
             CloseRoblox()
-            SafeReload()
+            LobbyFail("waitReady")
         }
+        ActivateRoblox()
+        ; Measured here: if Roblox was minimized, its size is 0 before activating it.
+        getRobloxPos(&x, &y, &w, &h)
         if PixelSearch(&fx, &fy, Round(w*0.4),Round(h*0.05), Round(w*0.7), Round(h*0.35), 0x2BEB00, 2) {
             readyX := fx
             readyY := fy
@@ -5471,8 +6063,9 @@ waitReady() {
 }
 
 activateTimescale() {
-    global UseTimeScale, TimeScaleMode, TimeScaleMultiplier, difficulty, SettingsFile, AutorunStartTime, MultiplayerEnabled, TimescaleActive
+    global UseTimeScale, TimeScaleMode, TimeScaleMultiplier, difficulty, SettingsFile, AutorunStartTime, MultiplayerEnabled, TimescaleActive, MatchTimescaleStep
     TimescaleActive := false
+    MatchTimescaleStep := -1
     if (MultiplayerEnabled) {
         return
     }
@@ -5512,19 +6105,25 @@ activateTimescale() {
         if (res.status = "success" && res.score >= 0.67) {
             Click(res.x, res.y+55)
             LogToConsole("Failed to activate timescale! You are out of tickets.")
-            SendToWebhookInstant("Timescale tickets ran out. The macro will continue at normal speed.", 15158332, false, true)
+            ; Depletion is marked in state.ini: ONE Discord notice until tickets are available again (re-armed below).
+            ; The mention is only sent if "Timescale Depleted" is on (see lib\WebhookPings.ahk).
+            ; It is only marked if the webhook is active right now (enabled and with a link); otherwise the notice is not lost.
+            if WebhookEnabled && WebhookLink != "" && TimescaleDepletedMark(StateFile)
+                SendToWebhookInstant("Timescale tickets ran out. The macro will continue at normal speed.", 15158332, false, PingMentionFor(SettingsFile, "timescale"))
+            ; MatchTimescaleStep stays at -1, so the .strat Timescale= steps are skipped in this match.
 
         } else {
             res := AdvancedImageSearch("Resources/confirm.png", Round(w * 0.25), Round(h * 0.45), Round(w * 0.50), Round(h * 0.55))
             if (res.status = "success" && res.score >= 0.67) {
                 Click(res.x, res.y)
+                TimescaleDepletedClear(StateFile)
                 if budget {
                     IniWrite(balance - 1, SettingsFile, "TicketBudget", "Balance")
                     IniWrite(used + 1, StateFile, "TicketBudget", "Used")
                 }
             } else {
                 LogToConsole("failed to activate timescale. the macro can't see the confirm/get more button... (" res.score ")", true)
-                SafeReload()
+                ReloadCounted("activateTimescale")
                 return
             }
 
@@ -5546,10 +6145,116 @@ activateTimescale() {
                 Sleep(20)
                 Send("{Enter}")
             }
+            MatchTimescaleStep := TimescaleStepForMode(TimeScaleMode)
+            TimeScaleMultiplier := TimescaleStepMultiplier(MatchTimescaleStep)
         }
 
         Send("{sc02B}")
         Send("#")
+    }
+}
+
+; Waits ms of game time at the speed actually active in this match.
+GameSleep(ms) {
+    global MatchTimescaleStep
+    Sleep(TimescaleGameMs(ms, MatchTimescaleStep))
+}
+
+; Retry wait of ms game time. A notice shown before the wait may fade in real time, so when the speed shortened the wait the
+; notice is polled (noticeVisible() = true while it is still on screen) for at most the real time the speed saved:
+; the total never exceeds the old fixed wait.
+GameRetryWait(ms, noticeVisible := 0) {
+    global MatchTimescaleStep, canUseAbility
+    start := A_TickCount
+    Sleep(TimescaleGameMs(ms, MatchTimescaleStep))
+    budget := TimescaleNoticeBudgetMs(ms, MatchTimescaleStep)
+    if (budget <= 0 || !IsObject(noticeVisible))
+        return
+    ; The deadline counts from the start of the wait, so the total never exceeds the old fixed wait even if a timer
+    ; interrupted the Sleep.
+    deadline := start + Round(ms)
+    while (A_TickCount < deadline) {
+        ; The check reads the screen (OCR): keep the UseAbilities timer from running its own reading in the middle of it.
+        prev := canUseAbility
+        canUseAbility := false
+        try {
+            visible := noticeVisible()
+        } catch {
+            visible := false
+        } finally {
+            canUseAbility := prev
+        }
+        if !visible
+            break
+        Sleep(Min(150, Max(1, deadline - A_TickCount)))
+    }
+}
+
+; .strat Timescale=... step: changes the speed during the match by pressing the game button.
+; Only acts if the ticket was activated in this match (MatchTimescaleStep >= 0); without a ticket the step is skipped.
+SetTimescale(modeStr) {
+    global MatchTimescaleStep, TimescaleActive, TimeScaleMultiplier
+    global CancelPlacementKey, unfocusX, unfocusY, LastOpenedTowerID
+    global canUseAbility, needtocheckTowerUI, RunningStrategy
+
+    if (!RunningStrategy)
+        return false
+
+    targetStep := 0, label := ""
+    if (!TimescaleParseTarget(modeStr, &targetStep, &label)) {
+        LogToConsole("Invalid Timescale value: " modeStr)
+        return false
+    }
+
+    presses := TimescalePresses(targetStep, MatchTimescaleStep)
+    if (presses < 0) {
+        LogToConsole("Skipped Timescale=" label " (timescale ticket not active in this match)")
+        return false
+    }
+    if (presses = 0) {
+        LogToConsole("Timescale is already " label)
+        return true
+    }
+    if (!IsRobloxActive() && !ActivateRoblox()) {
+        LogToConsole("Skipped Timescale=" label " (Roblox is not active)")
+        return false
+    }
+
+    prevAbility := canUseAbility
+    canUseAbility := false
+    try {
+        if (!RunningStrategy || !IsRobloxActive())
+            return false
+        SendEvent("{" CancelPlacementKey "}")
+        Sleep(50)
+        if (!RunningStrategy || !IsRobloxActive())
+            return false
+        Click(ScaleX(unfocusX), ScaleY(unfocusY))
+        Sleep(80)
+        LastOpenedTowerID := ""
+        needtocheckTowerUI := true
+
+        tx := ScaleX(650)
+        ty := ScaleY(950)
+        MouseMove(tx, ty)
+        Sleep(40)
+        prevLabel := TimescaleStepLabel(MatchTimescaleStep)
+        Loop presses {
+            if (!RunningStrategy || !IsRobloxActive())
+                return false
+            Click(tx, ty)
+            ; Counts the real step: if interrupted midway, the state reflects the clicks sent.
+            MatchTimescaleStep := Mod(MatchTimescaleStep + 1, 5)
+            TimescaleActive := (MatchTimescaleStep != 2)
+            TimeScaleMultiplier := TimescaleStepMultiplier(MatchTimescaleStep)
+            Sleep(100)
+        }
+        MouseMove(ScaleX(unfocusX), ScaleY(unfocusY))
+
+        LogToConsole("Changed timescale: " prevLabel " -> " label " (" presses "x click)")
+        return true
+    } finally {
+        canUseAbility := prevAbility
     }
 }
 
@@ -5566,11 +6271,11 @@ AlignCamera(move := true, skipZoom := false, log := true) {
 
     MouseMove(rw/2, rh/2.5)
     Sleep 50
-    SendInput "{RButton down}"
+    HoldInput("RButton", "Input")
     Sleep 30
     MouseMove(0, rh/8,, "R")
     Sleep 25
-    SendInput "{RButton Up}"
+    ReleaseInput("RButton", "Input")
 
     If (!skipZoom) {
         Send "{WheelDown 30}"
@@ -5583,9 +6288,9 @@ ApplyStrategyMovement() {
     global MoveEnabled, MoveDirection, MoveDuration, IsRestarting
     if (MoveEnabled && !IsRestarting) {
         Sleep(200)
-        SendEvent("{" MoveDirection " down}")
+        HoldInput(MoveDirection)
         HyperSleep(MoveDuration)
-        SendEvent("{" MoveDirection " up}")
+        ReleaseInput(MoveDirection)
     }
 }
 
@@ -5653,8 +6358,16 @@ SpawnTower(X, Y, slotNumber, towerID) {
     LogToConsole("Placing tower " towerID " (slot " slotNumber ") at x:" X " y:" Y "...")
 
     originalX := X, originalY := Y
+    ; sX / sY can wait a few seconds for a minimized Roblox: the ability timer must not click meanwhile.
+    canUseAbility := false
     X := sX(X, StrategyWidth)
-    Y := sY(Y, StrategyHeight)
+    Y := (X = "") ? "" : sY(Y, StrategyHeight)
+    ; sX / sY return "" when Roblox has no usable size (minimized and it did not restore): do not click anywhere.
+    if (X = "" || Y = "") {
+        LogToConsole("Tower " towerID " not placed: the Roblox window has no usable size (minimized?).")
+        canUseAbility := true
+        return
+    }
     
     getRobloxPos(,,,&h)
     TowerY := Y
@@ -5672,7 +6385,7 @@ SpawnTower(X, Y, slotNumber, towerID) {
 
         if (A_TickCount - startTime > 300000) {
             LogToConsole("Tower placement timed out (5+ minutes). Reloading the macro...")
-            SafeReload()
+            SafeReload("SpawnTower: 5 min")
             return
         }
 
@@ -5733,8 +6446,8 @@ SpawnTower(X, Y, slotNumber, towerID) {
                 
                 for index, offset in offsets {
                     if (A_TickCount - startTime > 300000) {
-                        LogToConsole("Tower placement timed out during offset retry. Executing safereload()...")
-                        safeReload()
+                        LogToConsole("Tower placement timed out during offset retry. Reloading the macro...")
+                        SafeReload("SpawnTower: offset retry")
                         return
                     }
 
@@ -5770,7 +6483,7 @@ SpawnTower(X, Y, slotNumber, towerID) {
 SellTower(towerID) {
     global Towers, unfocusX, unfocusY
 
-    if (!Towers.Has(towerID)) {
+    if (!TowerPlaced(towerID)) {
         LogToConsole("Tower " towerID " not found for selling!")
         return false
     }
@@ -5818,8 +6531,10 @@ SellTower(towerID) {
     return false
 }
 
+; Returns true when every upgrade was bought, false when the tower does not exist, and -1 when UpgradeStallMs passed
+; without buying anything (PlayStrategy then skips the whole group of upgrade lines instead of waiting again for each).
 UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLevel := 0) {
-    global Towers, unfocusX, unfocusY, LastOpenedTowerID, needtocheckTowerUI, UpgradeDelay
+    global Towers, unfocusX, unfocusY, LastOpenedTowerID, needtocheckTowerUI, UpgradeDelay, UpgradeStallMs
     global PotatoMode, Recording, RecordedSteps, Commander, canUseAbility
 
     static resV2 := 0
@@ -5827,7 +6542,7 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
 
     needtocheckTowerUI := true
 
-    if (!Towers.Has(towerID)) {
+    if (!TowerPlaced(towerID)) {
         LogToConsole("Tower " towerID " not found!")
         return false
     }
@@ -5847,10 +6562,17 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
     attempts := 0
 
     upgTime := A_TickCount
+    lastBuy := A_TickCount
 
     Sleep(20)
 
     Loop {
+        ; Every path of this loop (menu retries, missing ResV1) passes through here, so none can wait forever.
+        if (A_TickCount - lastBuy > UpgradeStallMs) {
+            LogToConsole("Tower " towerID ": no upgrade bought for " Round(UpgradeStallMs / 1000, 1) " s (" (totalUpgrades - upgradesDone) " still pending), skipping them.")
+            canUseAbility := true
+            return -1
+        }
         openedSuccessfully := false
         StartTime := A_TickCount
 
@@ -5870,7 +6592,7 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
                 attempts++
                 if (attempts > 30) {
                     LogToConsole("Tower " towerID " menu not found after 30 attempts, reloading...", true)
-                    SafeReload()
+                    SafeReload("UpgradeTower: tower menu")
                 }
                 variation := Random(-4, 4)
                 Click(targetX, targetY + ScaleY(variation))
@@ -5958,7 +6680,9 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
             Sleep(UpgradeDelay)
 
             Towers[towerID].level += 1
+            SpatialTrackUpgrade(towerID, path, pathLevel)
             upgradesDone++
+            lastBuy := A_TickCount
             LogToConsole("Tower " towerID " upgraded to level " Towers[towerID].level " (" upgradesDone "/" totalUpgrades ")")
             UpdateTowerIndicator(towerID)
 
@@ -6009,8 +6733,27 @@ isDisconnected() {
 }
 
 TryReconnect() {
+    fastAttempts := 5
+    maxAttempts := 20
     attempts := 0
     Loop {
+        if (!RunningStrategy)
+            return
+        if (attempts >= maxAttempts) {
+            LogToConsole("Could not reconnect after " maxAttempts " attempts.", true)
+            LobbySafeStop("could not reconnect to Roblox after " maxAttempts " attempts")
+        }
+        ; After the first consecutive attempts, wait 5 min (cancelable) in case it is a network outage.
+        if (attempts >= fastAttempts) {
+            LogToConsole("Reconnect failed " attempts " times. Waiting 5 minutes before the next attempt...", true)
+            Loop 300 {
+                if (!RunningStrategy)
+                    return
+                Sleep(1000)
+            }
+            if (!RunningStrategy)
+                return
+        }
         attempts++
         LogToConsole("Reconnecting... Attempt " attempts ".", true, false)
         KillSubmacros()
@@ -6027,6 +6770,9 @@ TryReconnect() {
 
 CheckPopups(*) {
     static clickedNotNow := false
+
+    if !IsRobloxActive()
+        return
 
     getRobloxPos(,,&w,&h)
 
@@ -6059,6 +6805,11 @@ UseAbilities(*) {
     if (!canUseAbility) {
         return
     }
+
+    ; A minimized Roblox has no size: nothing below could be seen or clicked. Visible without focus is not minimized.
+    getRobloxPos(,, &robloxW, &robloxH)
+    if (robloxW <= 0 || robloxH <= 0)
+        return
 
     multiplier := 1
     if (TimescaleActive) {
@@ -6153,6 +6904,7 @@ UseAbilities(*) {
             Sleep(100)
         }
 
+        stunTries := 0
         Loop {
             LastDropTime := A_TickCount
             SendEvent("{" BeatKey "}")
@@ -6164,8 +6916,13 @@ UseAbilities(*) {
             x2 := Round(w * 0.7)
             y2 := Round(h * 0.3)
             if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "stunned"],,["need", "more", "to"],"\$|\d")) {
+                stunTries++
+                if (stunTries >= 5) {
+                    LogToConsole("Drop the Beat is still stunned after 5 attempts, giving up until the next cycle.")
+                    break
+                }
                 LogToConsole("Failed to use Drop the Beat! The tower is stunned! Retrying...")
-                Sleep 4400
+                GameRetryWait(4400, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "stunned"],,["need", "more", "to"],"\$|\d")))
             } else {    
                 LogToConsole("Successfully used Drop the Beat")
                 break
@@ -6183,80 +6940,99 @@ UseAbilities(*) {
 }
 
 SetDJTrack(track) {
-    global Towers, unfocusX, unfocusY, LastOpenedTowerID, UseTimeScale, TimeScaleMode
-    if (!Towers.Has("DJ")) {
+    global Towers, unfocusX, unfocusY, LastOpenedTowerID, UseTimeScale, TimeScaleMode, canUseAbility
+    if (!TowerPlaced("DJ")) {
         LogToConsole("DJ tower not found!")
         return
     }
     LogToConsole("Setting DJ track to " track "...")
     canUseAbility := false
     needtocheckTowerUI := true
-    
-    cleanTrack := StrReplace(track, '"', '')
-    cleanTrack := StrReplace(cleanTrack, "'", "")
-    trackName  := Format("{:L}", cleanTrack)
 
-    if (LastOpenedTowerID != "DJ") {
-        Click(Towers["DJ"].x, Towers["DJ"].y)
-        LastOpenedTowerID := "DJ"
-    }
+    ; finally: whatever way this ends (a give-up, an error), the abilities must not stay locked.
+    try {
+        cleanTrack := StrReplace(track, '"', '')
+        cleanTrack := StrReplace(cleanTrack, "'", "")
+        trackName  := Format("{:L}", cleanTrack)
 
-    Sleep(200)
-
-    upgTime := A_TickCount
-
-    Loop {
-        getRobloxPos(&rx, &ry, &w, &h)
-        startTime := A_TickCount
-
-        openedSuccessfully := false
-        StartTime := A_TickCount
-
-        if (PotatoMode) {
-            if (A_TickCount - upgTime > 600) {
-                needtocheckTowerUI := true
-                upgTime := A_TickCount
-            }
-        } else {
-            needtocheckTowerUI := true
+        if (LastOpenedTowerID != "DJ") {
+            Click(Towers["DJ"].x, Towers["DJ"].y)
+            LastOpenedTowerID := "DJ"
         }
 
-        if (needtocheckTowerUI) {
-            openedSuccessfully := waitForTowerUI(&resv2, &resv1)
+        Sleep(200)
 
-            if (!openedSuccessfully) {
-                variation := Random(-10, 10)
-                Click(Towers["DJ"].x, Towers["DJ"].y + ScaleY(variation))
-                Sleep(400)
-                continue
-            }
-        }
+        upgTime := A_TickCount
+        openFails := 0
+        waits := 0
 
-        DJTrack := resV2 := AdvancedImageSearch("Resources\" trackName ".png", 0, 0, w, h, 0.5, 1.5, 0.05)
-        if (DJTrack.score > 0.6) {
-            MouseGetPos(&cx, &cy)
-            MouseClick(,DJTrack.x, DJTrack.y)
+        Loop {
+            getRobloxPos(&rx, &ry, &w, &h)
+            startTime := A_TickCount
 
-            Sleep 400
-            getRobloxPos(,,&w,&h)
-            x1 := Round(w * 0.2)
-            y1 := Round(h * 0.18)
-            x2 := Round(w * 0.7)
-            y2 := Round(h * 0.3)
-            If (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/please_wait.png") || ReadMessage(["please", "wait"])) {
-                LogToConsole("Need to wait before swithcing the track. Waiting 5 seconds...")
-                Sleep(4500)
-                continue
+            openedSuccessfully := false
+            StartTime := A_TickCount
+
+            if (PotatoMode) {
+                if (A_TickCount - upgTime > 600) {
+                    needtocheckTowerUI := true
+                    upgTime := A_TickCount
+                }
             } else {
-                LogToConsole("Successfully changed DJ track to " track)
+                needtocheckTowerUI := true
             }
 
-            Sleep 10
-            MouseMove(cx, cy)
+            if (needtocheckTowerUI) {
+                openedSuccessfully := waitForTowerUI(&resv2, &resv1)
+
+                if (!openedSuccessfully) {
+                    openFails++
+                    if (openFails > 30) {
+                        LogToConsole("DJ menu not found after 30 attempts, continuing without changing the track.")
+                        break
+                    }
+                    variation := Random(-10, 10)
+                    Click(Towers["DJ"].x, Towers["DJ"].y + ScaleY(variation))
+                    Sleep(400)
+                    continue
+                }
+            }
+
+            DJTrack := resV2 := AdvancedImageSearch("Resources\" trackName ".png", 0, 0, w, h, 0.5, 1.5, 0.05)
+            if (DJTrack.score > 0.6) {
+                MouseGetPos(&cx, &cy)
+                MouseClick(,DJTrack.x, DJTrack.y)
+
+                Sleep 400
+                getRobloxPos(,,&w,&h)
+                x1 := Round(w * 0.2)
+                y1 := Round(h * 0.18)
+                x2 := Round(w * 0.7)
+                y2 := Round(h * 0.3)
+                If (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/please_wait.png") || ReadMessage(["please", "wait"])) {
+                    waits++
+                    if (waits <= 6) {
+                        LogToConsole("Need to wait before swithcing the track. Waiting 5 seconds...")
+                        canUseAbility := true
+                        GameRetryWait(4500, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/please_wait.png") || ReadMessage(["please", "wait"])))
+                        canUseAbility := false
+                        continue
+                    }
+                    LogToConsole("DJ track change still asks to wait after 6 waits, continuing without changing the track.")
+                } else {
+                    LogToConsole("Successfully changed DJ track to " track)
+                }
+
+                Sleep 10
+                MouseMove(cx, cy)
+            } else {
+                LogToConsole("DJ track button not found for '" track "', continuing without changing the track.")
+            }
+            break
         }
-        break
+    } finally {
+        canUseAbility := true
     }
-    canUseAbility := true
 }
 
 UpdateTowerIndicator(towerID) {
@@ -6607,6 +7383,7 @@ LogToConsole(text, SendWebhookInstantly := false, flush := true) {
     LogLines.Push(formattedText)
     while (LogLines.Length > 500)
         LogLines.RemoveAt(1)
+    MacroLogWrite(text)
 
     if (OverlayHWND && WinExist("ahk_id " OverlayHWND))
         UpdateOverlay()
@@ -6705,8 +7482,17 @@ claimPlaytimeRewards() {
         }
 
         rewardsCollected := false
+        maxRounds := 30
+        rewardRounds := 0
         
         Loop {
+            if (!RunningStrategy)
+                return
+            rewardRounds += 1
+            if (rewardRounds > maxRounds) {
+                LogToConsole("claimPlaytimeRewards: " maxRounds " rounds reached; continuing without waiting for more.")
+                break
+            }
             getRobloxPos(&pX, &pY, &w, &h)
             
             Loop 10 {
@@ -6723,8 +7509,16 @@ claimPlaytimeRewards() {
             Click(cx, cy)
             rewardsCollected := true
             Sleep(500)
+            confirmRounds := 0
 
             Loop {
+                if (!RunningStrategy)
+                    return
+                confirmRounds += 1
+                if (confirmRounds > maxRounds) {
+                    LogToConsole("claimPlaytimeRewards: " maxRounds " confirmation rounds reached; continuing.")
+                    break
+                }
                 resConfirm := AdvancedImageSearch("Resources/claimreward.png", Round(w*0.25), Round(h*0.5), Round(w*0.5), Round(h*0.5),,1.5)
                 
                 if (resConfirm.status == "success" && resConfirm.score > 0.65) {
@@ -6858,6 +7652,19 @@ closeChat() {
     }
 }
 
+; closeChat() for the moments the macro did not use to look at the chat (between steps, a party member in the lobby).
+; Only with Roblox in front and at most once a second: the icon needs a moment to change after the click, and a second
+; look too soon would open the chat again. Critical keeps a timer (UseAbilities) from moving the mouse between
+; closeChat's move and its click. A pixel that cannot be read must not end the strategy.
+KeepChatClosed() {
+    static last := 0
+    if (A_TickCount - last < 1000) || !IsRobloxActive()
+        return
+    Critical("On")
+    try closeChat()
+    Critical("Off")
+    last := A_TickCount
+}
 
 SendToWebhook(message) {
     global WebhookQueue, WebhookTimerActive
@@ -7048,35 +7855,100 @@ FlushWebhookQueue() {
     }
 }
 
-SafeReload() {
+; Reload before the match: if the current phase is a lobby phase it counts against the budget; otherwise a normal reload.
+ReloadCounted(reason) {
+    global StateFile
+    phase := ""
+    try phase := IniRead(StateFile, "State", "Phase", "")
+    if (phase != "" && PhaseLobbyLimits().Has(phase))
+        LobbyFail(reason)
+    SafeReload(reason)
+}
+
+; Lobby failure: counts against the recovery budget (3 in a row within 2 h).
+LobbyFail(reason) {
+    global StateFile
+    MacroLogWrite("LobbyFail: " reason)
+    LogToConsole("Lobby step failed: " reason, true)
+    if (LobbyFailRegister(StateFile) = "stop")
+        LobbySafeStop("could not get past the lobby after 3 attempts (" reason ")")
+    SafeReload("lobby: " reason)
+}
+
+; Budget exhausted: returns to the idle GUI (Running=0) and leaves the full sentence to warn on startup.
+LobbySafeStop(reason) {
+    global StateFile, RunningStrategy
+    ReleaseAllInputs()
+    KillSubmacros()
+    msg := "Macro stopped: " reason
+    LogToConsole(msg, true)
+    RunningStrategy := false
+    try {
+        IniWrite(0, StateFile, "State", "Running")
+    } catch {
+        ; Reloading with Running=1 would resume the macro.
+        MacroLogWrite("LobbySafeStop: could not write Running=0; exiting (" reason ")")
+        ExitApp()
+    }
+    try IniWrite(reason, StateFile, "State", "StopReason")
+    LobbyFailReset(StateFile)
+    PhaseClear(StateFile)
+    SafeReload("lobby: stopped (" reason ")")
+}
+
+ShowLobbyStopNotice() {
+    global StateFile
+    reason := IniRead(StateFile, "State", "StopReason", "")
+    if (reason = "")
+        return
+    IniDelete(StateFile, "State", "StopReason")
+    ModernMsgBox("Warning", "The macro was stopped: " reason ".`nDetails: %AppData%\Ultimate_Macro\Logs\macro.log", "OK", "WARNING")
+}
+
+SafeReload(reason := "") {
     global RestartLock, StateFile, RunningStrategy, OverlayHWND, MainGui
     if (RestartLock) {
-        return
+        ; A reload is already in progress: do not hand control back to the lobby loops.
+        Exit()
     }
     RestartLock := true
-    KillSubmacros()
+    ; After RestartLock nothing auxiliary may launch before Reload().
+    try ReleaseAllInputs()
+    MacroLogWrite("SafeReload: " (reason != "" ? reason : "no reason"))
+    try KillSubmacros()
     if (OverlayHWND) {
-        WinClose("ahk_id " OverlayHWND)
+        try WinClose("ahk_id " OverlayHWND)
     }
     
     if (IsSet(MainGui) && MainGui) {
-        MainGui.Destroy()
+        try MainGui.Destroy()
     }
     
-    DeleteAllIndicators()
-    if (RunningStrategy) {
-        currentStrat := IniRead(StateFile, "State", "Strategy", "")
-        if (currentStrat != "") {
-            IniWrite(1, StateFile, "State", "Running")
+    try DeleteAllIndicators()
+    try {
+        if (RunningStrategy) {
+            currentStrat := IniRead(StateFile, "State", "Strategy", "")
+            if (currentStrat != "") {
+                IniWrite(1, StateFile, "State", "Running")
+            }
         }
-    } 
+    }
 
-    FlushWebhookQueue()
+    try FlushWebhookQueue()
 
+    try ReleaseAllInputs()
+    ; This run's phase no longer applies to the next one.
+    PhaseClear(StateFile)
     Reload()
+    ; If we are still alive, the reload failed: stop acting on the game.
+    Sleep(10000)
+    try IniWrite(0, StateFile, "State", "Running")
+    MacroLogWrite("SafeReload: Reload() did not replace the process within 10 s; exiting")
+    ExitApp()
 }
 
 startWatchdog() {
+    global watchdogPID
     KillSubmacros()
 
     currentPID := DllCall("GetCurrentProcessId")
@@ -7084,6 +7956,25 @@ startWatchdog() {
     Run('"' A_ScriptDir '\submacros\AutoHotkey32.exe" "' A_ScriptDir '\submacros\watchdog.ahk" ' currentPID, , , &watchdogPID)
     } else {
     Run('"' A_ScriptDir '\submacros\AutoHotkey64.exe" "' A_ScriptDir '\submacros\watchdog.ahk" ' currentPID, , , &watchdogPID)
+    }
+}
+
+; During the match: if the watchdog died, relaunch it. If Running=0 the watchdog exited on purpose: it is not relaunched.
+; Only acts with Phase=match: outside the match (lobby, map selection...) it never relaunches the watchdog.
+WatchdogKeepAlive() {
+    global watchdogPID, RunningStrategy, StateFile
+    try {
+        if (!RunningStrategy)
+            return
+        if (IniRead(StateFile, "State", "Running", 0) != 1)
+            return
+        if (IniRead(StateFile, "State", "Phase", "") != "match")
+            return
+        if (watchdogPID != "" && ProcessExist(watchdogPID))
+            return
+        LogToConsole("Watchdog was not running: starting it again.")
+        startWatchdog()
+    } catch Error {
     }
 }
 
@@ -7102,7 +7993,7 @@ KillSubmacros() {
         for process in ComObjGet("winmgmts:").ExecQuery("SELECT * FROM Win32_Process WHERE Name = 'AutoHotkey64.exe' OR Name = 'AutoHotkey.exe' OR Name = 'AutoHotkey32.exe'") {
             try {
                 cmd := process.CommandLine
-                if (InStr(cmd, "watchdog.ahk")) {
+                if (AhkCmdLineIsScript(cmd, A_ScriptDir "\submacros\watchdog.ahk")) {
                     try {
                         pID := process.ProcessId 
                         try {
@@ -7128,7 +8019,8 @@ HandleExit(ExitReason, ExitCode) {
     global StateFile, SettingsFile
 
     if (RunningStrategy) {
-        KillSubmacros()
+        if (!SafeExitByWatchdog)
+            KillSubmacros()
         if (MacroClosingManually || ExitReason = "Close" || ExitReason = "Menu" || ExitReason = "Shutdown" || ExitReason = "Logoff") {
             IniWrite(0, StateFile, "State", "Running")
             IniDelete(StateFile, "State", "Strategy")
@@ -7141,6 +8033,7 @@ HandleExit(ExitReason, ExitCode) {
             IniDelete(StateFile, "State", "EXP")
             IniDelete(StateFile, "State", "TotalTriumphs")
             IniDelete(StateFile, "State", "TotalLosses")
+            LossRestartReset(StateFile)
             IniDelete(StateFile, "State", "TotalTimeSeconds")
             IniDelete(StateFile, "State", "Timescale")
             IniDelete(StateFile, "State", "TimeWhenStartedPlaying")
@@ -7149,10 +8042,20 @@ HandleExit(ExitReason, ExitCode) {
     }
 }
 
+; Orderly shutdown: releases held inputs and exits with ExitApp (ExitReason "Exit", which keeps the state;
+; WM_CLOSE would give "Close" and erase the strategy). SafeExitByWatchdog stops HandleExit from killing the watchdog that asked for it.
+SafeExitMessage(wParam, lParam, msg, hwnd) {
+    global SafeExitByWatchdog
+    SafeExitByWatchdog := true
+    try ReleaseAllInputs()
+    ExitApp()
+}
+
 ShutdownMacro(reason, code) {
     global MacroClosing
     Critical("On")
     MacroClosing := true
+    try ReleaseAllInputs()
     if reason != "Reload" && reason != "Single"
         try SettingsFlush()
     for callback in [Hoverwatchdog, FarmingShow, ProcessCommands, UseAbilities, checkCondition, CheckPopups,
@@ -7204,8 +8107,10 @@ CheckOcrLanguage() {
     }
 }
 
-SendScreenshot(pBitmap := Gdip_BitmapFromScreen(), description := "", color := 12434877, screenshot := WebhookScreenshots) {
+SendScreenshot(pBitmap := RobloxCaptureBitmap(), description := "", color := 12434877, screenshot := WebhookScreenshots) {
     global WebhookLink
+    if !pBitmap
+        screenshot := 0
 
     escapedDescription := StrReplace(description, "\", "\\")
     escapedDescription := StrReplace(escapedDescription, '"', '\"')
@@ -7667,11 +8572,18 @@ RunAutoConsumableTool(*) {
     }
 }
 
+RunAutoSkipTool(*) {
+    if (A_PtrSize == 4) {
+        Run('"' A_ScriptDir '\submacros\AutoHotkey32.exe" "' A_ScriptDir '\submacros\auto_skip.ahk" ')
+    } else {
+        Run('"' A_ScriptDir '\submacros\AutoHotkey64.exe" "' A_ScriptDir '\submacros\auto_skip.ahk" ')
+    }
+}
+
 ProcessCommands(*) => BatchProcessCommands()
 
 CreditPeople() {
     return [
-        {name: "aiden", category: "Contributors", role: "Lead developer"},
         {name: "pizzaroles24", category: "Contributors", role: "Lead developer"},
         {name: "Banana", category: "Contributors", role: "Developer"},
         {name: "hesgly", category: "Contributors", role: "Developer"},
@@ -7771,7 +8683,7 @@ CreditsRender() {
     }
     AppearanceFont(CreditContributorsTab, CreditMode = "Contributors" ? "s10 Bold cFFFFFF" : "s10 Norm cAAAAAA")
     AppearanceFont(CreditSupportersTab, CreditMode = "Supporters" ? "s10 Bold cFFFFFF" : "s10 Norm cAAAAAA")
-    CreditModeIndicator.Move(CreditMode = "Contributors" ? 30 : 180, 181, 145, 2)
+    CreditModeIndicator.Move(CreditMode = "Contributors" ? 40 : 190, 181, 145, 2)
     CreditPageText.Text := TF("Page {current} of {total}", Map("current", CreditPage, "total", pageCount))
     CreditPrev.Visible := CreditPage > 1
     CreditNext.Visible := CreditPage < pageCount
