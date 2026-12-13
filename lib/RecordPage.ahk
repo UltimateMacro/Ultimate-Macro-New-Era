@@ -1,5 +1,5 @@
 RecordPageBuild(gui) {
-    global RecordControls, RecordModifierChecks := Map(), RecordTutorial
+    global RecordControls, RecordModifierChecks := Map(), RecordTutorial, RecordKeysButton
     RecordControls := [Tab2_Lbl1, RecMapsD, Tab2_Lbl2, RecDiffCtrl, Tab2_Lbl3, Tab2_Lbl4, RecTowersCtrl,
         Tab2_Info1, Tab2_Line2, Tab2_Line3, RecAutoChainCtrl, RecAutoCaravanCtrl, RecAutoDropCtrl,
         RecAutoSkipCtrl, RecAbilitySpamCtrl, RecMoveCtrl, DIRECTIONTEXTCtrl, RecMoveDirCtrl, Tab2_Txt4,
@@ -35,6 +35,10 @@ RecordPageBuild(gui) {
     RecordTutorial := AppearanceDarkButton(gui, "x24 y502 w175 h32 Hidden", "Recording Tutorial")
     RecordTutorial.OnEvent("Click", (*) => Run("https://www.youtube.com/watch?v=j8Y5qHBaYOs"))
     RecordControls.Push(RecordTutorial)
+    ; Small button in the "Strategy Setup" heading row (right edge x676): shows the keys used while recording.
+    RecordKeysButton := AppearanceDarkButton(gui, "x546 y92 w130 h26 Hidden", "Recording keys")
+    RecordKeysButton.OnEvent("Click", (*) => RecordKeysPopup(gui))
+    RecordControls.Push(RecordKeysButton)
     RecMoveCtrl.OnEvent("Click", RecordMovementUpdate)
     RecordMovementUpdate()
 }
@@ -77,4 +81,117 @@ RecordMovementUpdate(*) {
 RecordActionsUpdate() {
     Tab2_Btn1.Enabled := !Recording
     Tab2_Btn2.Enabled := !!Recording
+}
+
+; Popup with the keys used while recording, read as they are set when it opens (two columns of six: label on the left, key
+; on the right). Owned by the main window and modal to it: the main window is disabled until the popup closes.
+RecordKeysPopup(owner) {
+    global RecordKeysPopupState
+    rows := RecordKeyRows(KeyCurrentValues())
+    width := 620, colW := 270, rowH := 28, perCol := 6, labelW := 136
+    dlg := Gui("-Caption +Border +ToolWindow +Owner" owner.Hwnd)
+    dlg.BackColor := MacroAppearance.Color("background", "121212")
+    dlg.MarginX := 0, dlg.MarginY := 0
+    dlg.Add("Progress", "x0 y0 w" width " h3 Background3A86FF", 0)
+    AppearanceFont(dlg, "s10 w600 c3A86FF", "Segoe UI")
+    caption := AppearanceAdd(dlg, "Text", "x20 y14 w" (width - 40) " h24 0x200 +0x80 BackgroundTrans", TranslateText("Recording keys"))
+    caption.OnEvent("Click", (*) => PostMessage(0xA1, 2, , , dlg))
+    AppearanceFont(dlg, "s9 w400 cAAAAAA", "Segoe UI")
+    AppearanceAdd(dlg, "Text", "x20 y44 w" (width - 40) " h20 BackgroundTrans", TranslateText("Keys used while recording."))
+    top := 76
+    for index, row in rows {
+        x := 20 + Floor((index - 1) / perCol) * (colW + 20), y := top + Mod(index - 1, perCol) * rowH
+        AppearanceFont(dlg, "s9 w400 cAAAAAA", "Segoe UI")
+        AppearanceAdd(dlg, "Text", "x" x " y" y " w" labelW " h22 0x200 BackgroundTrans", TranslateText(row.label))
+        AppearanceFont(dlg, "s9 w400 cE2E4E7", "Segoe UI")
+        AppearanceAdd(dlg, "Text", "x" (x + labelW + 2) " y" y " w" (colW - labelW - 2) " h22 0x200 BackgroundTrans", row.key)
+    }
+    hintY := top + perCol * rowH + 10
+    AppearanceFont(dlg, "s9 w400 cAAAAAA", "Segoe UI")
+    AppearanceAdd(dlg, "Text", "x20 y" (hintY + 4) " w300 h22 0x200 BackgroundTrans", TranslateText("Change them in Settings."))
+    close := AppearanceDarkButton(dlg, "x" (width - 20 - 96) " y" hintY " w96 h30 Default", TranslateText("Close"), true)
+    closePopup := RecordKeysPopupClose.Bind(dlg, owner)
+    close.OnEvent("Click", closePopup)
+    dlg.OnEvent("Escape", closePopup)
+    dlg.OnEvent("Close", closePopup)
+    ApplyMacroDarkControls(dlg)
+    RecordKeysPopupState := {dlg: dlg, owner: owner}
+    owner.Opt("+Disabled")
+    try dlg.Show("w" width " h" (hintY + 30 + 16))
+    catch as err {
+        RecordKeysPopupState := 0
+        owner.Opt("-Disabled")
+        throw err
+    }
+}
+
+; Closes the popup and gives the main window back (every close path goes through here).
+RecordKeysPopupClose(dlg, owner, *) {
+    global RecordKeysPopupState
+    try owner.Opt("-Disabled")
+    try dlg.Destroy()
+    RecordKeysPopupState := 0
+    try WinActivate("ahk_id " owner.Hwnd)
+}
+
+; Closes the popup if it is open, without bringing the main window forward. F1 hides the main window to start a strategy,
+; and its owned popup would stay on screen (over the game) with the main window still disabled.
+RecordKeysPopupDismiss() {
+    global RecordKeysPopupState
+    if !IsSet(RecordKeysPopupState) || !RecordKeysPopupState
+        return
+    state := RecordKeysPopupState, RecordKeysPopupState := 0
+    try state.owner.Opt("-Disabled")
+    try state.dlg.Destroy()
+}
+
+; Chooser for the ability to record: the catalog sorted by name in a list (typing jumps to a name), Enter or a double click
+; picks it, Esc or Cancel closes it. Returns the catalog entry, or 0 when cancelled. Waits for the window like MacroDialog.
+RecordAbilityChoose() {
+    entries := RecordAbilityOrder(AbilityCatalog())
+    names := []
+    for entry in entries
+        names.Push(RecordAbilityRowText(entry))
+
+    ; No owner: the main window is usually minimized while recording, and that would hide an owned window.
+    width := 380
+    dlg := Gui("-Caption +Border +ToolWindow +AlwaysOnTop")
+    dlg.BackColor := MacroAppearance.Color("background", "121212")
+    dlg.MarginX := 0, dlg.MarginY := 0
+    dlg.Add("Progress", "x0 y0 w" width " h3 Background3A86FF", 0)
+    AppearanceFont(dlg, "s10 w600 c3A86FF", "Segoe UI")
+    caption := AppearanceAdd(dlg, "Text", "x20 y14 w" (width - 40) " h24 0x200 +0x80 BackgroundTrans", TranslateText("Use Ability"))
+    caption.OnEvent("Click", (*) => PostMessage(0xA1, 2, , , dlg))
+    AppearanceFont(dlg, "s9 w400 cAAAAAA", "Segoe UI")
+    AppearanceAdd(dlg, "Text", "x20 y44 w" (width - 40) " h34 BackgroundTrans",
+        TranslateText("Pick the ability to record. Type to jump to a name, Enter to choose, Esc to cancel."))
+    AppearanceFont(dlg, "s9 w400 cE2E4E7", "Segoe UI")
+    list := AppearanceAdd(dlg, "ListBox", "x20 y84 w" (width - 40) " r12", names)
+    list.Choose(1)
+    list.GetPos(, &listY, , &listH)
+    buttonY := listY + listH + 14
+    state := {entry: 0}
+    pick := RecordAbilityPicked.Bind(state, entries, list, dlg)
+    choose := AppearanceDarkButton(dlg, "x" (width - 20 - 96) " y" buttonY " w96 h30 Default", TranslateText("Choose"), true)
+    cancel := AppearanceDarkButton(dlg, "x" (width - 20 - 96 - 8 - 96) " y" buttonY " w96 h30", TranslateText("Cancel"))
+    choose.OnEvent("Click", pick)
+    list.OnEvent("DoubleClick", pick)
+    cancel.OnEvent("Click", (*) => dlg.Destroy())
+    dlg.OnEvent("Escape", (*) => dlg.Destroy())
+    dlg.OnEvent("Close", (*) => dlg.Destroy())
+    ApplyMacroDarkControls(dlg)
+
+    hwnd := dlg.Hwnd
+    dlg.Show("Center w" width " h" (buttonY + 30 + 16))
+    list.Focus()
+    WinWaitClose("ahk_id " hwnd)
+    return state.entry
+}
+
+RecordAbilityPicked(state, entries, list, dlg, *) {
+    index := list.Value
+    if (index < 1 || index > entries.Length)
+        return
+    state.entry := entries[index]
+    dlg.Destroy()
 }

@@ -10,6 +10,7 @@ SendMode("Event")
 #Include lib\StrategyMetadata.ahk
 #Include lib\CommandCompat.ahk
 #Include lib\AbilityKeys.ahk
+#Include lib\RecordingKeys.ahk
 #Include lib\ProcessBounded.ahk
 #Include lib\ReplayRun.ahk
 #Include lib\ReplayHost.ahk
@@ -119,6 +120,8 @@ for required in [
     A_ScriptDir "\ui\step-list.css",
     A_ScriptDir "\ui\ability-keys.js",
     A_ScriptDir "\ui\ability-keys.css",
+    A_ScriptDir "\ui\shortcuts.js",
+    A_ScriptDir "\ui\shortcuts.css",
     A_ScriptDir "\ui\edit-session.js",
     A_ScriptDir "\ui\map-tour.js",
     A_ScriptDir "\ui\map-tour.css",
@@ -136,6 +139,7 @@ for required in [
     A_ScriptDir "\lib\ReplayInput.ahk",
     A_ScriptDir "\lib\ReplayAbility.ahk",
     A_ScriptDir "\lib\AbilityKeys.ahk",
+    A_ScriptDir "\lib\RecordingKeys.ahk",
     A_ScriptDir "\lib\CameraLibrary.ahk",
     A_ScriptDir "\lib\BuildZones.ahk",
     A_ScriptDir "\lib\SandboxMaps.ahk",
@@ -212,6 +216,7 @@ try {
     SLEWindow.AddCallbackToScript("GetReplayStatus", SLE_GetReplayStatus)
     SLEWindow.AddCallbackToScript("GetAbilityKeys", SLE_GetAbilityKeys)
     SLEWindow.AddCallbackToScript("SetAbilityKey", SLE_SetAbilityKey)
+    SLEWindow.AddCallbackToScript("GetRecordingKeys", SLE_GetRecordingKeys)
     SLEWindow.AddCallbackToScript("MinimizeWindow", SLE_MinimizeWindow)
     SLEWindow.AddCallbackToScript("ToggleMaximize", SLE_ToggleMaximize)
     SLEWindow.AddCallbackToScript("BeginWindowDrag", SLE_BeginWindowDrag)
@@ -1188,6 +1193,11 @@ SLE_GetAbilityKeys(WebView := 0, *) {
 
 SLE_SetAbilityKey(WebView, id := "", key := "", *) {
     return AbilityKeySetJson(SLE_MacroSettingsPath(), AbilityCatalog(), String(id), String(key))
+}
+
+; ahk.GetRecordingKeys(): the recording keys the macro has configured, for the shortcut help (lib\RecordingKeys.ahk).
+SLE_GetRecordingKeys(WebView := 0, *) {
+    return RecordingKeysReadJson(SLE_MacroSettingsPath())
 }
 
 SLE_ReadMacroRuntimeSettings() {
@@ -2748,8 +2758,11 @@ SLE_TowerCatalog() {
         display := Trim(IniRead(path, section, "display", section))
         if (display = "")
             display := section
+        ; How many of this tower a player can have alive at once: a positive whole number, or "none" / missing (0 here = no limit).
+        limitText := Trim(IniRead(path, section, "placementLimit", "none"))
+        placementLimit := (RegExMatch(limitText, "^\d+$") && Integer(limitText) > 0) ? Integer(limitText) : 0
         entry := { display: display, radius: Max(0.25, Min(6.0, radius)), known: known, status: status,
-            placementType: placementType,
+            placementType: placementType, placementLimit: placementLimit,
             ranges: ranges, rangeTop: rangeTop, rangeBottom: rangeBottom, rangeStatus: rangeStatus }
         result[SLE_SafeKey(section)] := entry
         result[SLE_SafeKey(display)] := entry
@@ -2821,15 +2834,17 @@ SLE_TowerInfo(towerName) {
     entry := SLE_TowerCatalogEntry(towerName)
     if IsObject(entry)
         return entry
-    return { display: Trim(String(towerName)), radius: 1.5, known: false, status: "estimated", placementType: "unknown", ranges: [], rangeTop: [], rangeBottom: [], rangeStatus: "unknown" }
+    return { display: Trim(String(towerName)), radius: 1.5, known: false, status: "estimated", placementType: "unknown", placementLimit: 0, ranges: [], rangeTop: [], rangeBottom: [], rangeStatus: "unknown" }
 }
 
-; What the catalog knows about a tower, for the interface: its footprint, where it goes and its range at each level.
+; What the catalog knows about a tower, for the interface: its footprint, where it goes, how many can be alive at once (null = no
+; limit) and its range at each level.
 SLE_TowerFieldsJson(info, ranges := info.ranges) {
     return '"footprint":' info.radius
         . ',"footprintKnown":' (info.known ? "true" : "false")
         . ',"footprintStatus":' SLE_JsonQuote(info.status)
         . ',"placementType":' SLE_JsonQuote(info.placementType)
+        . ',"placementLimit":' (info.placementLimit > 0 ? info.placementLimit : "null")
         . ',"rangeStatus":' SLE_JsonQuote(info.rangeStatus)
         . ',"rangeLevels":[' SLE_Join(ranges, ",") "]"
 }

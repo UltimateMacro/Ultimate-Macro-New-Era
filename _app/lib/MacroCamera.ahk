@@ -396,8 +396,8 @@ MacroCameraKnownProfiles() {
     if IsObject(profiles)
         return profiles
     profiles := Map()
-    ; Hashes of Ultimate Macro 1.3.3e, 1.3.3f and 1.3.3g (Main.ahk and lib\SafeExit.ahk, lib\Roblox.ahk, lib\SpatialActions.ahk).
-    ; All three are kept, so the Lab still works with an install of any of them. To audit a new macro version run
+    ; Hashes of Ultimate Macro 1.3.3e, 1.3.3f, 1.3.3g and 1.4.3 (Main.ahk and lib\SafeExit.ahk, lib\Roblox.ahk, lib\SpatialActions.ahk).
+    ; All four are kept, so the Lab still works with an install of any of them. To audit a new macro version run
     ; tests\support\gen_macro_camera_profile.ahk, read what changed, and add a profile.
     fp := Map()
     fp["AlignCamera"] := "66fc08d69f3b989f"
@@ -495,6 +495,18 @@ MacroCameraKnownProfiles() {
     fp["GameRetryWait"] := "3dfdd0b60c9f0804"
     fp["GameSleep"] := "c1f6c3ca97195475"
     profiles["um133g-wheel/1"] := { id: "um133g-wheel/1", contract: "um133e-wheel/1", macroVersion: "1.3.3g", executor: "wheel/1", fingerprints: fp, helpers: helpers }
+    ; Ultimate Macro 1.4.3 (pause key, Drop the Beat that no longer holds the strategy up, caps on the play clock). Audited against
+    ; 1.3.3g: only CloneTower, BrawlerReposition and SpawnTower changed, and only in how their retry loops wait: a PauseGate() at the
+    ; top of each loop, and their caps measured on the cap clock / pause clock (CapMark, CapExpired, PauseClockNow) instead of
+    ; A_TickCount; CloneTower's pre-wait is StrategyWaitSleep. Every click, key, move, coordinate and delay that does not
+    ; belong to a pause is the same, AlignCamera, ApplyStrategyMovement, ScaleX/ScaleY, sX/sY and every lib helper are
+    ; byte-for-byte the same, and GameSleep and GameRetryWait are untouched.
+    ; So it shares 1.3.3e's camera contract.
+    fp := fp.Clone()
+    fp["BrawlerReposition"] := "9dce4eccd9f6c736"
+    fp["CloneTower"] := "7c2091de36848624"
+    fp["SpawnTower"] := "c22457ee621eb4f6"
+    profiles["um15-wheel/1"] := { id: "um15-wheel/1", contract: "um133e-wheel/1", macroVersion: "1.4.3", executor: "wheel/1", fingerprints: fp, helpers: helpers }
     return profiles
 }
 

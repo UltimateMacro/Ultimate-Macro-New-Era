@@ -29,9 +29,12 @@ SettingsPageInit() {
         [CancelPlacementKeyCtrl,"CancelPlacementKey","CancelPlacement"]] {
         row[1].OnEvent("Change", SettingsQueue.Bind({name: row[2], key: row[3], section: "Hotkeys", kind: "key"}))
     }
+    ; A Hotkey control (it can hold F6 or Ctrl+F6): its text is valid by construction, so GetKeyVK does not apply.
+    PauseStrategyKeyCtrl.OnEvent("Change", SettingsQueue.Bind({name: "PauseStrategyKey", key: "PauseStrategyKey", section: "Hotkeys", kind: "key", hotkey: true}))
     for row in [[PlaceTowerKeyCtrl,"PlaceTowerKey"], [UpgradeTowerKeyCtrl,"UpgradeTowerKey"], [AlignCameraKeyCtrl,"AlignCameraKey"],
         [ChangeDJTrackKeyCtrl,"ChangeDJTrackKey"], [SellTowerKeyCtrl,"SellTowerKey"], [DeleteTowerRecordingKeyCtrl,"DeleteTowerRecordingKey"],
-        [RecordInputsKeyCtrl,"RecordInputsKey"], [HoloKeyCtrl,"HoloKey"], [ChangeTargetsCTRL,"ChangeTargetsKey"]] {
+        [RecordInputsKeyCtrl,"RecordInputsKey"], [HoloKeyCtrl,"HoloKey"], [ChangeTargetsCTRL,"ChangeTargetsKey"],
+        [RecordAbilityKeyCtrl,"RecordAbilityKey"]] {
         row[1].OnEvent("Change", SettingsQueue.Bind({name: row[2], key: row[2], section: "RecordingHotkeys", kind: "record"}))
     }
 }
@@ -42,24 +45,28 @@ SettingsLayout() {
     left := 24, right := 332, col2 := 520, full := 652, leftW := 284, rightW := 344
     for row in [[Tab5_Section1,left,94,leftW,20], [Tab5_Line1,left,116,leftW,1],
         [Tab5_Section2,right,94,rightW,20], [Tab5_Line2,right,116,rightW,1],
-        [Tab5_Lbl4,left,272,leftW,20], [Tab5_Line4,left,294,leftW,1],
-        [Tab5_Section3,left,364,full,20], [Tab5_Line3,left,386,full,1],
+        [Tab5_Lbl4,left,260,leftW,20], [Tab5_Line4,left,282,leftW,1],
+        [Tab5_Section3,left,346,full,20], [Tab5_Line3,left,368,full,1],
         [SettingsAppHeading,left,486,full,20], [Tab5_Line5,left,508,full,1]] {
         row[1].Move(row[2], row[3], row[4], row[5])
     }
-    ; TDS Keybinds: two columns (step 144) and rows every 28 px; label and key share a line.
+    ; TDS Keybinds: two columns (step 144) and rows every 26 px; label and key share a line. The pause key is a Hotkey
+    ; control (wider than the one-letter fields) and closes the last row.
     keys := [[Tab5_Lbl1,ChainKeyCtrl], [Tab5_Lbl2,BeatKeyCtrl], [Tab5_Lbl3,CaravanKeyCtrl], [Tab5_Lbl44,RaiseDeadKeyCtrl,Tab5_Help12],
         [Tab5_Lbl55,HologramKeyCtrl], [Tab5_Lbl56,RepoKeyCtrl,Tab5_Help11], [Tab5_LblUPG,UpgradeTowerGCtrl],
         [Tab5_LblUPGBTM,UpgradeTowerGBCtrl], [Tab5_Lbl99,CancelPlacementKeyCtrl]]
     for index, row in keys {
         x := left + Mod(index - 1, 2) * 144
-        y := 124 + Floor((index - 1) / 2) * 28
+        y := 124 + Floor((index - 1) / 2) * 26
         row[1].Opt("+0x200")
         row[1].Move(x, y, 88, 24)
         row[2].Move(x + 92, y, 28, 24)
         if row.Has(3)
             row[3].Move(x + 124, y, 16, 24)
     }
+    PauseKeyTEXT.Opt("+0x200")
+    PauseKeyTEXT.Move(left + 144, 228, 56, 24)
+    PauseStrategyKeyCtrl.Move(left + 204, 228, 80, 24)
     ; Macro Settings, checkbox block: 5 rows every 24 px; the "?" sits 2 px after the end of its checkbox.
     for index, row in [[UseUpgradeHCtrl,Tab5_Help6], [UseRestartBtnCtrl,Tab5_Help4], [UsePlayAgainBtnCtrl,Tab5_Help5],
         [CheckTheMapCtrl,Tab5_Help7], [UseNumbersForHotbarCtrl]] {
@@ -87,19 +94,21 @@ SettingsLayout() {
     SettingsSpinnerMove(KeyDelayTxt, KeyDelayUpDown, col2 + 100, 282)
     UpgradeDelayCtrl.Move(right + 100, 310, 56, 24)
     ScrollDelayCtrl.Move(col2 + 100, 310, 56, 24)
-    for index, row in [[PlcTowerTEXT,PlaceTowerKeyCtrl], [UpgTowerTEXT,UpgradeTowerKeyCtrl], [AlignCamTEXT,AlignCameraKeyCtrl],
-        [DjTrackTEXT,ChangeDJTrackKeyCtrl], [SellTowTEXT,SellTowerKeyCtrl], [DelRecTEXT,DeleteTowerRecordingKeyCtrl],
-        [RecInputsTEXT,RecordInputsKeyCtrl], [HoloTEXT,HoloKeyCtrl], [RaiseDeadTEXT,ChangeTargetsCTRL]] {
-        x := left + Floor((index - 1) / 3) * 222
-        y := 394 + Mod(index - 1, 3) * 28
+    ; Recording hotkeys: three columns (step 222), rows every 26 px; Use Ability opens a fourth row under the tower keys.
+    for row in [[PlcTowerTEXT,PlaceTowerKeyCtrl,0,0], [UpgTowerTEXT,UpgradeTowerKeyCtrl,0,1], [AlignCamTEXT,AlignCameraKeyCtrl,0,2],
+        [RecAbilityTEXT,RecordAbilityKeyCtrl,0,3],
+        [DjTrackTEXT,ChangeDJTrackKeyCtrl,1,0], [SellTowTEXT,SellTowerKeyCtrl,1,1], [DelRecTEXT,DeleteTowerRecordingKeyCtrl,1,2],
+        [RecInputsTEXT,RecordInputsKeyCtrl,2,0], [HoloTEXT,HoloKeyCtrl,2,1], [RaiseDeadTEXT,ChangeTargetsCTRL,2,2]] {
+        x := left + row[3] * 222
+        y := 374 + row[4] * 26
         row[1].Opt("+0x200")
         row[1].Move(x, y, 112, 24)
         row[2].Move(x + 114, y, 94, 24)
     }
     ; VIP Server takes the left column under the keys; the link uses its full width.
     UseVipServerCtrl.Opt("+0x2000")
-    UseVipServerCtrl.Move(left, 300, Min(SettingsCheckWidth(UseVipServerCtrl), leftW), 22)
-    VipLinkCtrl.Move(left, 328, leftW, 24)
+    UseVipServerCtrl.Move(left, 288, Min(SettingsCheckWidth(UseVipServerCtrl), leftW), 22)
+    VipLinkCtrl.Move(left, 314, leftW, 24)
     VipLinkCtrl.Enabled := !!UseVipServerCtrl.Value
     ; Application Settings: one row; the second column matches those of Macro Settings.
     LanguageLbl.Opt("+0x200")
@@ -138,7 +147,7 @@ SettingsCheckWidth(ctrl) {
 
 SettingsFeedback(message := "") {
     if IsSet(SettingsStatus)
-        SettingsStatus.Text := TranslateText(message)
+        LocalizationSetText(SettingsStatus, message)
 }
 
 SettingsQueue(spec, ctrl, *) {
@@ -162,9 +171,15 @@ SettingsFlush(*) {
         try action.Call()
 }
 
+; A rejected keybind goes back to the key that is really set, so the control does not show one that does nothing.
+SettingsKeyRevert(ctrl, name) {
+    global
+    try ctrl.Value := %name%
+}
+
 SettingsCommit(spec, ctrl, *) {
     global
-    local value := ctrl.Value, name := spec.name, previous, oldKeys, peer, other, keyNames, err
+    local value := ctrl.Value, name := spec.name, previous, oldKeys, conflict, err
     try {
         if name = "UseVipServer"
             VipLinkCtrl.Enabled := !!value
@@ -189,26 +204,26 @@ SettingsCommit(spec, ctrl, *) {
                 return
             }
         } else if spec.kind = "key" || spec.kind = "record" {
+            ; The control already holds the saved key (a revert, or a Change event after it): nothing to check, say or save.
+            if Trim(value) == %name%
+                return
             if Recording || MacroRecording {
                 SettingsFeedback("Stop recording before changing a keybind.")
+                SettingsKeyRevert(ctrl, name)
                 return
             }
             value := Trim(value)
-            if value = "" || (spec.kind = "key" && !GetKeyVK(value)) {
+            if value = "" || (spec.kind = "key" && !spec.HasProp("hotkey") && !GetKeyVK(value)) {
                 SettingsFeedback("Enter a valid keybind.")
+                SettingsKeyRevert(ctrl, name)
                 return
             }
-            keyNames := ["ChainKey","BeatKey","CaravanKey","RaiseDeadKey","HologramKey","RepoKey","UpgradeTowerGKey","UpgradeTowerGBKey",
-                "CancelPlacementKey","PlaceTowerKey","UpgradeTowerKey","AlignCameraKey","ChangeDJTrackKey","SellTowerKey",
-                "DeleteTowerRecordingKey","RecordInputsKey","HoloKey","ChangeTargetsKey"]
-            for peer in keyNames {
-                if peer = name
-                    continue
-                other := %peer%
-                if StrLower(NormalizeKey(other)) = StrLower(NormalizeKey(value)) {
-                    SettingsFeedback("That keybind is already in use.")
-                    return
-                }
+            ; Modifier-aware: Reposition and Raise the Dead also act as Ctrl+key while recording, and F1/F2 are taken.
+            conflict := KeyConflictMessage(name, value, KeyCurrentValues())
+            if conflict != "" {
+                SettingsFeedback(conflict)
+                SettingsKeyRevert(ctrl, name)
+                return
             }
         }
         if name = "UseVipServer" && value && SettingsPending.Has("VipLink")

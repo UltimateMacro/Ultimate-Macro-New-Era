@@ -262,7 +262,7 @@ function Ensure-WebViewToo {
 }
 
 function Ensure-AppFiles {
-  foreach ($rel in @('StrategyEditorHost.ahk', 'ui\index.html', 'ui\styles.css', 'ui\spatial-actions.css', 'ui\app.js', 'ui\spatial-actions.js', 'ui\strat-text.js', 'ui\replay-status.js', 'ui\command-compat.js', 'ui\macro-coords.js', 'ui\theme.js', 'ui\action-map.js', 'ui\action-map.css', 'ui\ground-geometry.js', 'ui\build-zones.js', 'ui\zone-probe.js', 'ui\ground-view.js', 'ui\step-model.js', 'ui\step-list.js', 'ui\step-list.css', 'ui\ability-keys.js', 'ui\ability-keys.css', 'ui\edit-session.js', 'ui\map-tour.js', 'ui\map-tour.css', 'data\towers.ini', 'data\maps.ini', 'data\strategy_metadata.ini', 'lib\StrategyMetadata.ahk', 'lib\StrategySafety.ahk', '..\lib\SpatialActionContract.ahk', 'lib\ProcessBounded.ahk', 'lib\ReplayRun.ahk', 'lib\ReplayHost.ahk', 'lib\HostSupport.ahk', 'lib\MacroTheme.ahk', 'lib\GameInput.ahk', 'lib\CommandCompat.ahk', 'lib\ReplayInput.ahk', 'lib\CameraLibrary.ahk', 'lib\MacroCamera.ahk', 'lib\MacroCameraCoords.ahk', 'lib\MacroCameraAlign.ahk', 'lib\BuildZones.ahk', 'lib\SandboxMaps.ahk', 'lib\SandboxProbe.ahk', 'lib\SandboxTour.ahk', '..\lib\OCR.ahk', 'lib\AbilityKeys.ahk', 'lib\ReplayAbility.ahk', '..\lib\AbilityCatalog.ahk', 'capture_roblox.ps1', 'sync_portraits.ps1', 'self_test.ps1', 'calibration\sandbox_replay.ahk')) {
+  foreach ($rel in @('StrategyEditorHost.ahk', 'ui\index.html', 'ui\styles.css', 'ui\spatial-actions.css', 'ui\app.js', 'ui\spatial-actions.js', 'ui\strat-text.js', 'ui\replay-status.js', 'ui\command-compat.js', 'ui\macro-coords.js', 'ui\theme.js', 'ui\action-map.js', 'ui\action-map.css', 'ui\ground-geometry.js', 'ui\build-zones.js', 'ui\zone-probe.js', 'ui\ground-view.js', 'ui\step-model.js', 'ui\step-list.js', 'ui\step-list.css', 'ui\ability-keys.js', 'ui\ability-keys.css', 'ui\edit-session.js', 'ui\map-tour.js', 'ui\map-tour.css', 'ui\shortcuts.js', 'ui\shortcuts.css', 'data\towers.ini', 'data\maps.ini', 'data\strategy_metadata.ini', 'lib\StrategyMetadata.ahk', 'lib\StrategySafety.ahk', '..\lib\SpatialActionContract.ahk', 'lib\ProcessBounded.ahk', 'lib\ReplayRun.ahk', 'lib\ReplayHost.ahk', 'lib\HostSupport.ahk', 'lib\MacroTheme.ahk', 'lib\GameInput.ahk', 'lib\CommandCompat.ahk', 'lib\ReplayInput.ahk', 'lib\CameraLibrary.ahk', 'lib\MacroCamera.ahk', 'lib\MacroCameraCoords.ahk', 'lib\MacroCameraAlign.ahk', 'lib\BuildZones.ahk', 'lib\SandboxMaps.ahk', 'lib\SandboxProbe.ahk', 'lib\SandboxTour.ahk', '..\lib\OCR.ahk', 'lib\AbilityKeys.ahk', 'lib\RecordingKeys.ahk', 'lib\ReplayAbility.ahk', '..\lib\AbilityCatalog.ahk', 'capture_roblox.ps1', 'sync_portraits.ps1', 'self_test.ps1', 'calibration\sandbox_replay.ahk')) {
     $path = Join-Path $root $rel
     if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -lt 20) {
       throw "Strategy Lab Editor package is incomplete: missing $rel"
@@ -304,9 +304,23 @@ function Assert-CriticalAhkSyntax([string]$AhkPath) {
   }
 }
 
+function Test-SuiteVersion([string]$TestsDir, [string]$MainPath) {
+  # _app\tests can be left over from an older install (a newer player package does not ship it): compare its marker with Main.ahk's version.
+  $expected = 'unknown'; $found = 'none'
+  try {
+    $m = [regex]::Match([IO.File]::ReadAllText($MainPath), '(?m)^\s*ver\s*:=\s*"([^"]+)"')
+    if ($m.Success) { $expected = $m.Groups[1].Value }
+  }
+  catch { }
+  try { $found = ([IO.File]::ReadAllText((Join-Path $TestsDir 'suite-version.txt'))).Trim() } catch { }
+  [pscustomobject]@{ Match = ($expected -ne 'unknown' -and $found -eq $expected); Found = $found; Expected = $expected }
+}
+
 function Invoke-StrategyLabSelfTest([string]$AhkPath) {
   # The player package ships without the developer tests that self_test.ps1 needs: skip it there instead of logging a false failure.
   if (!(Test-Path -LiteralPath (Join-Path $root 'tests') -PathType Container)) { Write-Log 'Pre-launch self-test skipped: this package has no developer tests.'; return $true }
+  $suite = Test-SuiteVersion (Join-Path $root 'tests') (Join-Path (Split-Path -Parent $root) 'Main.ahk')
+  if (!$suite.Match) { Write-Log "Pre-launch self-test skipped: _app\tests is from another version (found $($suite.Found), expected $($suite.Expected))."; return $true }
   $script = Join-Path $root 'self_test.ps1'
   if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw 'self_test.ps1 is missing.' }
   $argLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $script + '" -Root "' + $root + '" -AhkPath "' + $AhkPath + '" -Quiet'

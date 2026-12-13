@@ -1,12 +1,95 @@
-# Ultimate Macro v1.3.3g: changes over v1.3.3d
+# Ultimate Macro v1.4.3: changes over v1.3.3d
 
 Base: Ultimate Macro v1.3.3d with Strategy Lab. Everything below was added on top.
 New features are off by default: if you already used the macro, nothing changes until you turn something on.
 
-Manual in-game validation (developer package and source repository only) is in [docs/CHECKLIST-LOBBY.md](docs/CHECKLIST-LOBBY.md),
-[docs/CHECKLIST-FEATURES.md](docs/CHECKLIST-FEATURES.md) and
-[docs/CHECKLIST-STRATEGY-LAB.md](docs/CHECKLIST-STRATEGY-LAB.md).
-The macro checklist passed in real matches on December 9, 2026 (105 of 105; its section 13, for 1.3.3f, and section 14, for 1.3.3g, came later).
+Manual in-game validation uses checklists (lobby, features and Strategy Lab) kept in the `docs` folder of the
+source repository. They are developer material and are not part of the player package.
+The macro checklist passed in real matches on December 9, 2026 (105 of 105; its sections 13, 14 and 15, for 1.3.3f, 1.3.3g and 1.4.3, came later).
+
+## New in 1.4.3 (since 1.3.3g)
+
+### Macro
+- **Pause key (F6)**: during a match, F6 pauses the strategy before its next step and F6 again resumes it at that
+  same step. A run of `Click` and `Send` steps is never split: a pause asked before it starts stops before it, and one
+  asked during it waits for its end or for one of its waits of 1 second or more, where a tower in hand stays in hand.
+  F2 still stops everything. Paused time does not count
+  toward any step's time limit. The pause does not touch the game speed, so resume at the speed you paused at.
+  Auto Chain, Auto Caravan and Drop the Beat wait too; Auto Skip and the other separate helpers keep running. A
+  pause does not carry over to the next match, and a loss while paused counts toward Restart on Loss Streak. The key
+  is in Settings; a new key works from the next match. Roblox may disconnect a player who stays idle for about
+  20 minutes, so keep pauses short.
+- **Record an ability (Ctrl+A)**: while recording, Ctrl+A asks which ability to use and writes a `UseAbility` step.
+  It only records the step: use the ability in the game yourself.
+- **Key conflicts by name**: Settings says which action already uses a key (for example "Ctrl+U is already used by
+  Upgrade Tower."), and it also catches F1 (start), F2 (stop) and the pause key.
+- **Record tab**: the "Recording keys" button shows every recording action with the key it uses.
+- **Record Inputs**: keys typed in a recording dialog (the ability chooser, the tower path box) are no longer
+  recorded as steps.
+- **Recording with other windows open**: the recording keys and Record Inputs only take keys while Roblox is in front
+  (a Ctrl+V in a browser is not a recording step), Record Inputs only records clicks on the game, and the right-click
+  tower menu only opens over the game. A recording dialog gives the focus back to Roblox when it closes. The click
+  that brings Roblox back still selects the tower for the next upgrade, also in the Microsoft Store version of Roblox.
+- **Drop the Beat**: when the DJ is stunned, its retry no longer holds up the strategy; it tries again while the next
+  steps run. It does not press between a `Send` and the `Click` that follows it (up to 15 seconds), so a tower in hand
+  is not dropped.
+- **Language**: going back to English from another language restores every text at once, with no restart.
+- **0x speed**: while a timescale ticket keeps the match at 0x, the time limits of the tower retries (cloning,
+  upgrading, Brawler reposition) stop counting. A safety limit of three times the normal one still applies (30
+  minutes for a tower retry), so a step never waits forever. Placing a tower still gives up after 5 minutes, because
+  no money comes in at 0x.
+- **Abilities with a point**: if the PC stalls right after the key, the wait for the placement mode still looks at
+  the screen twice, so the ability is no longer taken as instantaneous without clicking its point (macro and Replay).
+- **Tower limit and Re-enforcements**: before joining, if the strategy has more towers at once than the game's base
+  limit (40, or 20 with Limitation), the macro opens Skills in the lobby, reads your Re-enforcements level (it only
+  points at it, it never clicks a skill) and closes Skills. It keeps what it read for 6 hours. If your limit is not
+  enough, the log says which level the strategy needs; if it cannot read it, it goes on. If it cannot close Skills
+  it stops and asks you to close it: what it read is kept, so the next Start does not open Skills again. The base
+  numbers are not confirmed in the game yet, so for now the macro only warns and does not stop.
+- **`ActivateTimescale(2x)` step**: spends the timescale ticket at that point of the strategy instead of at the start
+  of the match, and goes to the speed it names (only `1.5x` and `2x`, with or without the `x`). A strategy without the
+  step starts exactly as before. With the step, and Timescale on in the macro, the start spends no ticket (the log says
+  so) and the step does it: one click on the speed button, then the macro looks for the Confirm box (spends the ticket
+  and goes to the speed) or the Get More box (out of tickets: same close and Discord notice as at the start, and it is not
+  tried again in that match). If neither box appears it logs it and stays at normal speed; it never reloads or stops the
+  match. With Timescale off in the macro the step never clicks or spends a ticket (it only writes to the log). Party
+  mode, Pizza Party, Badlands II, Polluted Wasteland II and the ticket budget follow the same rules as at the start. If
+  the ticket is already active, the step is the same as `Timescale=`. This is new and **not verified in the game yet**:
+  the speed button point and the boxes mid-match are untested. The step counts the ticket only once the Confirm box
+  has closed (one more click if it is still there after about a second); a box it cannot recognize, or that never closes,
+  is closed with Cancel and nothing is counted. If the macro is stopped or loses Roblox right
+  after Confirm it cannot tell, and counts the ticket as spent. If the speed button already looks active (the
+  ticket was activated by hand) the step does not press it. A line that also holds `UpgradeTower(` or `SetDJTrack(` (even in a comment) is run as
+  that step, not as this one.
+- **Speed button reader (groundwork, off)**: the code to read the speed button (its colour and its label) and to confirm
+  each click by reading is in, but it is **off** until it is checked in the game (the crops of 0x, 1x, 1.5x and 2x are
+  still missing). For now every `Timescale=` change clicks and counts exactly as before; nothing is retried or corrected
+  by reading yet.
+
+### Strategy Lab
+- **Delete on the map** removes only the selected tower's Place step; its other steps stay and show in Issues.
+  **Shift+Delete** removes the whole tower with its steps, and one Ctrl+Z brings it all back.
+- **Loose steps**: Issues offers to remove, in one click, the steps that name a tower that is never placed.
+- **Add from the map**: with a tower selected, U adds an upgrade, T a target change, A one of its abilities and C a
+  clone, right after the tower's last step.
+- **Copy a tower**: Ctrl+C copies the selected tower (or, with nothing selected, the last one placed) with its
+  upgrades: its Place and every Upgrade step, not its target changes or abilities. Ctrl+V asks for a point on the map
+  and adds there a new tower (the next free name, such as Assassin13) with the same upgrades, at the end of the
+  strategy; one Ctrl+Z undoes it. In a text field or in Code mode, Ctrl+C and Ctrl+V copy and paste text as usual.
+- **Tower limits**: the catalog has each tower's placement limit from tds.wiki (Farm 10, DJ Booth 1...). Issues
+  warns when a Place goes over it, and says when the strategy has more towers at once than the base limit (40, or 20
+  with Limitation, still to be confirmed in the game) and which Re-enforcements level it needs. While you choose the
+  point of a new tower, the bar shows the count, for example "Farm 4/10 · towers 18/20".
+- **Activate x2** (Match group, next to Game speed): adds `ActivateTimescale(2x)` (or `1.5x`), which spends the
+  timescale ticket at that step. It only works when Timescale is on in the macro; without this step the ticket is spent
+  at the start. The Sandbox replay skips it, like `Timescale=`. Issues warns about a value other than 1.5x or 2x, a second
+  Activate x2 (it only changes the speed) and a `Timescale=` step before the first Activate x2 (the macro skips it, there
+  is no ticket yet).
+- **Moving around**: Ctrl+F goes to the step search, F or 0 fits the map, and `+` and `-` zoom.
+- **Shortcuts**: `?` or the keyboard button shows a short list of the Lab's keys and the macro's recording keys, with
+  the defaults marked.
+- **Extracting over an older folder**: the check the Lab runs before opening skips leftover tests from another
+  version instead of failing.
 
 ## New in 1.3.3g (since 1.3.3f)
 

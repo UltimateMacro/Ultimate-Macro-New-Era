@@ -84,7 +84,7 @@ The Tools tab includes separate tools for using the spin wheel and opening consu
 
 ### Website dashboard
 
-The website Dashboard, including the Strategy Library and Earnings pages, is **unavailable in version 1.4.2**. The app's other features do not require a website account.
+The website Dashboard, including the Strategy Library and Earnings pages, is **unavailable in version 1.4.3**. The app's other features do not require a website account.
 
 For the full feature list and build-specific limits, see the [Features page](https://ultmacro.xyz/features/) and [release notes](https://github.com/UltimateMacro/Ultimate-Macro-New-Era/releases).
 

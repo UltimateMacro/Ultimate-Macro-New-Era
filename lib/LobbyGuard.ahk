@@ -119,7 +119,9 @@ PhaseLobbyLimits() {
     return Map(
         ; RunRoblox: window 60 s + Play button 60 s + activate/maximize/search ~15 s = ~135 s
         "launch", 360,
-        ; EquipTowers (or ApplySavedLoadout ~40 s): menu 3x~10 s + bar 4 s + Sniper ~10 s + towers ~45 s = ~100 s
+        ; EquipTowers (or ApplySavedLoadout ~40 s): menu 3x~10 s + bar 4 s + Sniper ~10 s + towers ~45 s = ~100 s,
+        ; plus the Re-enforcements skill read before JoinGame (TowerLimitCheckBeforeJoin): chat/SKILLS ~3 s + icon wait ~8 s +
+        ; OCR ~6 s + EXIT/close ~8 s = ~30 s worst case, so ~130 s and the 300 s limit still exceeds 2x
         "equip", 300,
         ; JoinGame: rewards ~150 s + Play 80 s + CreateParty 5 min + guests ~340 s + mode 45 s + difficulty 45 s + type 40 s = ~710 s
         "join", 1500,

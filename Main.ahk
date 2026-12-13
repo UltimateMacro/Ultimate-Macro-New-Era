@@ -57,6 +57,7 @@ if (A_PtrSize == 4) {
 #Include lib\Appearance.ahk
 #Include lib\AppearanceSettings.ahk
 #Include lib\MacroDialog.ahk
+#Include lib\RecordKeys.ahk
 #Include lib\SettingsPage.ahk
 #Include lib\DiscordPage.ahk
 #Include lib\RecordPage.ahk
@@ -67,12 +68,15 @@ if (A_PtrSize == 4) {
 #Include lib\Elevation.ahk
 #Include lib\LossRestart.ahk
 #Include lib\Timescale.ahk
+#Include lib\StrategyPause.ahk
 #Include lib\SpatialActionContract.ahk
 #Include lib\SpatialActions.ahk
 #Include lib\AbilityCatalog.ahk
 #Include lib\AbilityActions.ahk
 #Include lib\StratModifiers.ahk
 #Include lib\StratModifiersDialog.ahk
+#Include lib\TowerLimits.ahk
+#Include lib\TowerLimitsLobby.ahk
 #Include lib\WhatsNew.ahk
 #Include lib\EnvCheck.ahk
 #Include lib\SetupPage.ahk
@@ -81,13 +85,13 @@ if (A_PtrSize == 4) {
 #Include lib\DiagnosticsUI.ahk
 #Include lib\ResetConfigDialog.ahk
 
-ver := "1.3.3g"
+ver := "1.4.3"
 
 A_MaxHotkeysPerInterval := 9999
 
 pToken := Gdip_Startup()
 MacroAppearance.Load()
-global LocalizationAppearanceRefresh := (*) => MacroAppearance.Wording()
+global LocalizationAppearanceRefresh := MainLanguageRefresh
 global MacroClosing := false, MacroClosingManually := false, SafeExitByWatchdog := false
 OnExit(ShutdownMacro)
 ; Orderly shutdown the watchdog requests before restarting Main (see SafeExitMessage).
@@ -180,6 +184,7 @@ global DeleteTowerRecordingKey := IniRead(SettingsFile, "RecordingHotkeys", "Del
 global RecordInputsKey := IniRead(SettingsFile, "RecordingHotkeys", "RecordInputsKey", "^+e")
 global HoloKey := IniRead(SettingsFile, "RecordingHotkeys", "HoloKey", "^!h")
 global ChangeTargetsKey := IniRead(SettingsFile, "RecordingHotkeys", "ChangeTargetsKey", "^vkC0")
+global RecordAbilityKey := IniRead(SettingsFile, "RecordingHotkeys", "RecordAbilityKey", "^a")
 
 global CurrentStratStartTime := Integer(IniRead(StateFile, "State", "CurrentStratStartTime", "0"))
 global CurrentRotationIndex := Integer(IniRead(StateFile, "State", "CurrentRotationIndex", "1"))
@@ -229,12 +234,16 @@ global RepoKey := IniRead(SettingsFile, "Hotkeys", "Repo", "L")
 CancelPlacementKey := IniRead(SettingsFile, "Hotkeys", "CancelPlacement", "Q")
 global UpgradeTowerGKey := IniRead(SettingsFile, "Hotkeys", "UpgradeTower", "E")
 global UpgradeTowerGBKey := IniRead(SettingsFile, "Hotkeys", "UpgradeBottom", "Z")
+; The pause hotkey is only a setting here (Settings tab, clash check); nothing registers it yet.
+global PauseStrategyKey := IniRead(SettingsFile, "Hotkeys", "PauseStrategyKey", "F6")
 TimeScaleMode := IniRead(SettingsFile, "Options", "TimeScaleMode", "OFF")
 global DebugConsole := IniRead(SettingsFile, "Options", "DebugConsole", "1")
 
 global TimescaleActive := false
 ; Step of the in-game speed selector during the match (see lib\Timescale.ahk); -1 = ticket not activated.
 global MatchTimescaleStep := -1
+; The ActivateTimescale step already tried to spend the ticket in this match (one try per match).
+global TimescaleActivateTried := false
 
 if (TimeScaleMode = "1.5x") {
     UseTimeScale := true,  TimeScaleMultiplier := 1.5
@@ -276,6 +285,10 @@ global ActiveRTowerID := false
 
 global canUseAbility := true, canBeUpgraded := true, needtocheckTowerUI := true
 
+; The CheckPopups timer (RunRoblox turns it on, WaitForLobbyLoad off): the flag lets the skill read in the lobby pause it
+; and put it back exactly as it was (lib\TowerLimitsLobby.ahk).
+global CheckPopupsOn := false, CheckPopupsPeriod := 5000
+
 global KeyDownTimes := Map()
 
 global MacroRecording := false
@@ -315,9 +328,56 @@ WM_LBUTTONDOWN_Drag(wParam, lParam, msg, hwnd) {
     PostMessage(0xA1, 2, , , "ahk_id " MainGui.Hwnd)
 }
 
+; How many of the macro's own dialogs (inputs, the ability chooser) are open while recording: the recording hotkeys stay quiet
+; meanwhile, or typing a letter there would fire the hotkey of that letter.
+global RecordModalCount := 0
+
 IsRecordingActive(*) {
     global Recording
-    return (Recording != false)
+    if !Recording
+        return false
+    return RecordHotkeysLive(Recording, RecordPauseCount())
+}
+
+; The mouse hooks (~LButton, ~LButton Up) keep the old rule: recording, and none of the macro's dialogs open. They do not ask for
+; Roblox in front: the click that brings the player back from another window is the one that picks a tower, and it reaches the
+; hook before Roblox is active. DetectTowerForUpgrading, DetectUpgrade and ~RButton check that the window under the mouse is Roblox.
+IsRecordingMouseActive(*) {
+    global Recording, RecordModalCount
+    if !Recording
+        return false
+    return RecordHotkeysLive(Recording, RecordModalCount)
+}
+
+; Mouse position in the macro's coordinates, and whether the window under the mouse is Roblox (its top-level window).
+MouseOverRoblox(&mx, &my) {
+    MouseGetPos(&mx, &my, &underMouse)
+    robloxTop := RobloxTopHwnd()
+    return underMouse && robloxTop && underMouse = robloxTop
+}
+
+; What pauses the recording: each open dialog of the macro, and any other window in front of Roblox (another app, a
+; browser), where a key such as Ctrl+V must not become a recording step.
+RecordPauseCount() {
+    global RecordModalCount
+    return RecordModalCount + (IsRobloxActive() ? 0 : 1)
+}
+
+; Calls fn(params*) with the recording hotkeys paused; the count cannot stick, even when fn throws. A dialog that opened
+; with Roblox in front hands Roblox back when it closes (if still recording): otherwise the recording keys stay paused until
+; the player clicks the game, and that click would not reach the ~LButton hook that follows the tower upgrades. A dialog
+; opened from the macro's own window (the Stop button) leaves that window alone.
+RecordModalCall(fn, params*) {
+    global RecordModalCount, Recording
+    robloxWasInFront := IsRobloxActive()
+    RecordModalCount += 1
+    try
+        return fn(params*)
+    finally {
+        RecordModalCount -= 1
+        if (Recording && robloxWasInFront)
+            ActivateRoblox()
+    }
 }
 
 if (PlaceTowerKey = "") {
@@ -356,13 +416,33 @@ if (ChangeTargetsKey = "") {
     IniWrite("^vkC0", SettingsFile, "RecordingHotkeys", "ChangeTargetsKey")
     global ChangeTargetsKey := IniRead(SettingsFile, "RecordingHotkeys", "ChangeTargetsKey", "^vkC0")
 }
+if (RecordAbilityKey = "") {
+    IniWrite("^a", SettingsFile, "RecordingHotkeys", "RecordAbilityKey")
+    global RecordAbilityKey := IniRead(SettingsFile, "RecordingHotkeys", "RecordAbilityKey", "^a")
+}
+if (PauseStrategyKey = "") {
+    IniWrite("F6", SettingsFile, "Hotkeys", "PauseStrategyKey")
+    global PauseStrategyKey := IniRead(SettingsFile, "Hotkeys", "PauseStrategyKey", "F6")
+}
 
 RegisterRecordingHotkeys()
 
 ;Got this from someone on a Discord server
 RegisterRecordingHotkeys(oldKeys := "") {
-    global PlaceTowerKey, UpgradeTowerKey, ChangeDJTrackKey, DeleteTowerRecordingKey, IsRecordingActive
-    global SellTowerKey, AlignCameraKey, RecordInputsKey, HoloKey, ChangeTargetsKey, RepoKey, UpgradeTowerGKey
+    global PlaceTowerKey, UpgradeTowerKey, ChangeDJTrackKey, DeleteTowerRecordingKey, IsRecordingActive, IsRecordingMouseActive
+    global SellTowerKey, AlignCameraKey, RecordInputsKey, HoloKey, ChangeTargetsKey, RepoKey, UpgradeTowerGKey, RecordAbilityKey
+
+    ; Two keys on the same combo would silently re-point one another: the older action keeps it, the other is not registered.
+    static lastSkips := ""
+    skips := KeyRegistrationSkips(KeyCurrentValues())
+    skipSet := ""
+    for name, clash in skips
+        skipSet .= name ">" clash.label ";"
+    if (skipSet != lastSkips) {
+        lastSkips := skipSet
+        for name, clash in skips
+            LogToConsole(KeySkipMessage(name, clash))
+    }
 
     HotIf(IsRecordingActive)
 
@@ -374,28 +454,135 @@ RegisterRecordingHotkeys(oldKeys := "") {
         }
     }
 
-    Hotkey(PlaceTowerKey, PlaceTowerHK, "On")
-    Hotkey(UpgradeTowerKey, UpgradeTowerHK, "On")
-    Hotkey(ChangeDJTrackKey, ChangeDJTrackHK, "On")
-    Hotkey(DeleteTowerRecordingKey, DeleteTowerRecordingHK, "On")
-    Hotkey(SellTowerKey, SellTowerHK, "On")
-    Hotkey(AlignCameraKey, AlignCameraHK, "On")
-    Hotkey(RecordInputsKey, RecordInputsHK, "On")
-    Hotkey(HoloKey, CloneTowerHK, "On")
-    Hotkey(ChangeTargetsKey, ChangeTargetsHK, "On")
-    Hotkey("~^" RepoKey, BrawlerRepositionHK, "On")
-    Hotkey("~^" RaiseDeadKey, ActivateRaiseTheDeadHK, "On")
+    if !skips.Has("PlaceTowerKey")
+        Hotkey(PlaceTowerKey, PlaceTowerHK, "On")
+    if !skips.Has("UpgradeTowerKey")
+        Hotkey(UpgradeTowerKey, UpgradeTowerHK, "On")
+    if !skips.Has("ChangeDJTrackKey")
+        Hotkey(ChangeDJTrackKey, ChangeDJTrackHK, "On")
+    if !skips.Has("DeleteTowerRecordingKey")
+        Hotkey(DeleteTowerRecordingKey, DeleteTowerRecordingHK, "On")
+    if !skips.Has("SellTowerKey")
+        Hotkey(SellTowerKey, SellTowerHK, "On")
+    if !skips.Has("AlignCameraKey")
+        Hotkey(AlignCameraKey, AlignCameraHK, "On")
+    if !skips.Has("RecordInputsKey")
+        Hotkey(RecordInputsKey, RecordInputsHK, "On")
+    if !skips.Has("HoloKey")
+        Hotkey(HoloKey, CloneTowerHK, "On")
+    if !skips.Has("ChangeTargetsKey")
+        Hotkey(ChangeTargetsKey, ChangeTargetsHK, "On")
+    if !skips.Has("RecordAbilityKey")
+        Hotkey(RecordAbilityKey, RecordAbilityHK, "On")
+    if !skips.Has("RepoKey")
+        Hotkey("~^" RepoKey, BrawlerRepositionHK, "On")
+    if !skips.Has("RaiseDeadKey")
+        Hotkey("~^" RaiseDeadKey, ActivateRaiseTheDeadHK, "On")
+
+    ; The mouse hooks have their own condition (see IsRecordingMouseActive): keys need Roblox in front, the mouse does not.
+    HotIf(IsRecordingMouseActive)
     Hotkey("~LButton", DetectTowerForUpgrading, "On")
     Hotkey("~LButton Up", DetectUpgrade, "On")
 
     HotIf()
 }
 
+; Registers the pause key for the match that is starting (called by PlayStrategy; the key is not live in the lobby or while
+; recording). Not registered when it clashes with F1/F2 or with another key (KeyRegistrationSkips puts it last, so it is the
+; one that gives way); the reason goes to the log. A key changed in Settings is picked up by the next match.
+RegisterPauseHotkey() {
+    global PauseStrategyKey
+    static registered := ""
+
+    if (registered != "") {
+        HotIf()
+        try Hotkey(registered, "Off")
+        registered := ""
+    }
+    if (KeyNormalize(PauseStrategyKey) = "")
+        return false
+    skips := KeyRegistrationSkips(KeyCurrentValues(), true)
+    if skips.Has("PauseStrategyKey") {
+        LogToConsole(KeySkipMessage("PauseStrategyKey", skips["PauseStrategyKey"]))
+        return false
+    }
+    ; On key release: holding the key repeats a key-down hotkey, and one press must be one toggle.
+    key := "~" PauseStrategyKey " Up"
+    try {
+        HotIf()
+        Hotkey(key, PauseToggleHK, "On")
+        registered := key
+    } catch as err {
+        LogToConsole("Pause Strategy: " KeyDisplay(PauseStrategyKey) " could not be registered (" err.Message "). It is not active; change it in Settings.")
+        return false
+    }
+    return true
+}
+
+; The pause key: only flips the request and says so. The strategy stops at its next gate (see PauseGate), so this never waits;
+; "paused" is announced by StrategyPauseAnnounceUI when it really stops. A resume before that cancels the request.
+PauseToggleHK(*) {
+    global RunningStrategy
+    if !RunningStrategy
+        return
+    if !StrategyPaused() {
+        PauseSet(true)
+        LogToConsole("Pause requested: the strategy stops before its next step")
+        ToolTip("Pausing...", 20, 60, 19)
+        return
+    }
+    stopped := StrategyPauseAnnounced()
+    PauseSet(false)
+    LogToConsole(stopped ? "Strategy resumed" : "Pause request cancelled: the strategy had not stopped yet")
+    ToolTip(, , , 19)
+}
+
+; The strategy has really stopped (PauseGate or a pausable wait calls it once per pause).
+StrategyPauseAnnounceUI() {
+    global PauseStrategyKey
+    LogToConsole("Strategy paused")
+    ToolTip("Paused - press " KeyDisplay(PauseStrategyKey) " to resume. Game speed is assumed unchanged.", 20, 60, 19)
+    ; A resume can land during this call (its handler already took the tooltip down): do not leave it up.
+    if !StrategyPaused()
+        ToolTip(, , , 19)
+}
+
+; What the strategy does once after a resume (the next PauseGate calls it): the game may have moved on and a tower may be in
+; hand or a panel open, so cancel the placement, close the panel and forget the open tower (the same clean-up as SetTimescale).
+; afterRaw: the pause came inside a wait between Send/Click steps (PausableSleep calls it at once), so a tower may be in hand for
+; the click that follows: only bring the game window back (a cancel or a click would drop the tower or place it at the wrong
+; spot). The full clean-up then runs at the first gate after those steps.
+StrategyResumeNormalise(afterRaw := false) {
+    global CancelPlacementKey, unfocusX, unfocusY, LastOpenedTowerID, needtocheckTowerUI, canUseAbility
+    LastOpenedTowerID := ""
+    needtocheckTowerUI := true
+    if (!IsRobloxActive() && !ActivateRoblox()) {
+        LogToConsole("Skipped the clean-up after the pause (Roblox is not active)")
+        return
+    }
+    if afterRaw {
+        LogToConsole("Skipped the cancel and the unfocus click after the pause: the strategy was in the middle of a Send/Click sequence")
+        return
+    }
+    prevAbility := canUseAbility
+    canUseAbility := false
+    try {
+        SendEvent("{" CancelPlacementKey "}")
+        Sleep(50)
+        Click(ScaleX(unfocusX), ScaleY(unfocusY))
+        Sleep(80)
+    } finally {
+        canUseAbility := prevAbility
+    }
+}
+
 DetectTowerForUpgrading(*) {
     global MacroRecording, MacroSteps, MacroStartTime, Recording, Towers, RecordedSteps, Commander, ActiveRTowerID, CachedMenuUI, isUiPositionSaved, isUpgradeAuthorized, activeUpgradeRegions, CachedResV2, CachedResV1
 
     if (IsSet(MacroRecording) && MacroRecording) {
-        MouseGetPos(&mx, &my)
+        ; A click on another window is not a step of the game: the next step's Sleep keeps counting through it.
+        if !MouseOverRoblox(&mx, &my)
+            return
         elapsed := A_TickCount - MacroStartTime
         MacroStartTime := A_TickCount
         MacroSteps.Push("Sleep(" elapsed ")")
@@ -406,10 +593,9 @@ DetectTowerForUpgrading(*) {
     if (!Recording)
         return
 
-    MouseGetPos(&mx, &my, &clickWindow)
-    robloxHwnd := GetRobloxHWND()
-    
-    if (clickWindow != robloxHwnd)
+    ; The window under the mouse must be the Roblox top-level window, as MouseOverRoblox compares it (GetRobloxHWND is a
+    ; child control on the Microsoft Store app, so it never equals the window MouseGetPos reports).
+    if !MouseOverRoblox(&mx, &my)
         return
 
     currentTowerID := ""
@@ -462,10 +648,9 @@ DetectUpgrade(*) {
         return
     }
 
-    MouseGetPos(&mx, &my, &clickWindow)
-    robloxHwnd := GetRobloxHWND()
-    
-    if (clickWindow != robloxHwnd)
+    ; The window under the mouse must be the Roblox top-level window, as MouseOverRoblox compares it (GetRobloxHWND is a
+    ; child control on the Microsoft Store app, so it never equals the window MouseGetPos reports).
+    if !MouseOverRoblox(&mx, &my)
         return
 
     if (!IsSet(CachedResV2) || !IsSet(CachedResV1) || (CachedResV2 == "" && CachedResV1 == "")) {
@@ -1400,6 +1585,12 @@ global HoloKeyCtrl := AppearanceAdd(MainGui, "Hotkey", "x580 y334 w90 h20 Center
 global RaiseDeadTEXT := AppearanceAdd(MainGui, "Text", "x480 y366 w95 h20 Hidden", "Change Targets:")
 global ChangeTargetsCTRL := AppearanceAdd(MainGui, "Hotkey", "x580 y366 w90 h20 Center Hidden", ChangeTargetsKey)
 
+global RecAbilityTEXT := AppearanceAdd(MainGui, "Text", "x30 y396 w95 h20 Hidden", "Use Ability:")
+global RecordAbilityKeyCtrl := AppearanceAdd(MainGui, "Hotkey", "x130 y396 w110 h20 Center Hidden", RecordAbilityKey)
+
+global PauseKeyTEXT := AppearanceAdd(MainGui, "Text", "x255 y396 w60 h20 Hidden", "Pause:")
+global PauseStrategyKeyCtrl := AppearanceAdd(MainGui, "Hotkey", "x320 y396 w76 h20 Center Hidden", PauseStrategyKey)
+
 global Tab5_Line4 := AppearanceAdd(MainGui, "Progress", "x30 y393 w640 h1 Hidden Background333333", 0)
 global Tab5_Line5 := AppearanceAdd(MainGui, "Progress", "x30 y393 w640 h1 Hidden Background333333", 0)
 
@@ -1505,7 +1696,8 @@ StrategyLabButtonBuild(MainGui)
 SetupPageBuild(MainGui)
 
 MainGui.Title := "Ultimate Macro"
-A_TrayMenu.Add(TranslateText("Farming settings"), BatchFarmingSettings)
+global TrayFarmingName := TranslateText("Farming settings")
+A_TrayMenu.Add(TrayFarmingName, BatchFarmingSettings)
 FarmingBuild(MainGui)
 FarmingLoad()
 LocalizationApplyGui(MainGui)
@@ -1865,7 +2057,8 @@ ShowTabContent(tab) {
                      HoloTEXT, RaiseDeadTEXT,
                      PlaceTowerKeyCtrl, UpgradeTowerKeyCtrl, AlignCameraKeyCtrl,
                      ChangeDJTrackKeyCtrl, SellTowerKeyCtrl, DeleteTowerRecordingKeyCtrl,
-                     RecordInputsKeyCtrl, HoloKeyCtrl, ChangeTargetsCTRL,
+                     RecordInputsKeyCtrl, HoloKeyCtrl, ChangeTargetsCTRL, RecAbilityTEXT, RecordAbilityKeyCtrl,
+                     PauseKeyTEXT, PauseStrategyKeyCtrl,
                      CollectPlaytimeRewardsCtrl, AutoCloseChatCtrl,
                      Tab5_Line4, Tab5_Line5, Tab5_Lbl4, AppearanceLink, LanguageLbl, LanguageCtrl, VipLinkCtrl, UseVipServerCtrl, AlwaysOnTopCtrl, LegacyModeCtrl, TimescaleBoostCtrl, SettingsAppHeading, SettingsStatus,
                      MouseSpeedLbl, MouseSpeedTxt, MouseSpeedUpDown,
@@ -2354,6 +2547,7 @@ StartStrategy(*) {
     IniWrite(1, StateFile, "State", "Running")
     IniWrite(stratFile, StateFile, "State", "Strategy")
 
+    RecordKeysPopupDismiss()
     MainGui.Hide()
     RunningStrategy := true
 
@@ -2501,7 +2695,7 @@ StopRecord(ctrl, *) {
         if (InputHookObj != "")
             InputHookObj.Stop()
         LogToConsole("Macro recording auto-stopped")
-        if (ModernMsgBox("Add to Strategy?", "Add recorded actions to current strategy?", "YES|NO") = "YES") {
+        if (RecordModalCall(ModernMsgBox, "Add to Strategy?", "Add recorded actions to current strategy?", "YES|NO") = "YES") {
             for i, step in MacroSteps
                 RecordedSteps.Push(step)
             LogToConsole("Added " MacroSteps.Length " macro steps to strategy")
@@ -2556,7 +2750,7 @@ PlaceTowerHK(*) {
 
     MouseGetPos(&mx, &my)
     loop {
-        slotBox := LocalizationInputBox("Enter the tower slot number (1-5):", "Slot (1-5)", "w300 h130", "1")
+        slotBox := RecordModalCall(LocalizationInputBox, "Enter the tower slot number (1-5):", "Slot (1-5)", "w300 h130", "1")
 
         if (slotBox.Result = "Cancel")
             return
@@ -2578,7 +2772,7 @@ PlaceTowerHK(*) {
     
     suggestedID := GetNextTowerID(slot)
     
-    idBox := LocalizationInputBox("Enter a specific tower id:", "Tower ID", "w300 h130", suggestedID)
+    idBox := RecordModalCall(LocalizationInputBox, "Enter a specific tower id:", "Tower ID", "w300 h130", suggestedID)
     if (idBox.Result = "Cancel")
         return
     towerID := idBox.Value
@@ -2612,7 +2806,7 @@ PlaceTowerHK(*) {
     RecordedSteps.Push("SpawnTower(" mx ", " my ", " slot ", " towerID ")")
 
     if (towerID = "" || RegExMatch(towerID, "i)(Juggernaut|Hacker|Pursuit|Kingpin)")) {
-        ShowTowerPathDialog(towerID)
+        RecordModalCall(ShowTowerPathDialog, towerID)
     }
 
     ActiveRTowerID := towerID
@@ -2703,7 +2897,7 @@ ChangeDJTrackHK(*) {
         SendEvent("{Blind}" SEND_modifiers "{" pureKey "}")
         return
     }
-    box := LocalizationInputBox("Enter Track Color (Purple/Red/Green):", "DJ Track", "w300 h130", "Green")
+    box := RecordModalCall(LocalizationInputBox, "Enter Track Color (Purple/Red/Green):", "DJ Track", "w300 h130", "Green")
     if (box.Result != "Cancel") {
         RecordedSteps.Push('SetDJTrack("' box.Value '")')
         LogToConsole("Recorded DJ-track " box.Value)
@@ -2795,8 +2989,9 @@ SellTowerHK(*) {
         }
     }
     if (closestID != "") {
-        if (Towers[closestID].hwnd) {
-            WinClose("ahk_id " Towers[closestID].hwnd)
+        ; A tower has an indicator window only when it was placed while recording with the indicators shown.
+        if (HasProp(Towers[closestID], "hwnd") && Towers[closestID].hwnd) {
+            try WinClose("ahk_id " Towers[closestID].hwnd)
             Towers[closestID].hwnd := ""
         }
         RecordedSteps.Push("SellTower(" closestID ")")
@@ -2810,7 +3005,9 @@ SellTowerHK(*) {
             newSteps.Push(step)
         }
         RecordedSteps := newSteps
-        Towers.Delete(closestID)
+        ; SellTower already removed it if the sale went through.
+        if Towers.Has(closestID)
+            Towers.Delete(closestID)
         LogToConsole("Recorded sell tower " closestID)
     }
 }
@@ -2847,7 +3044,7 @@ RecordInputsHK(*) {
         if (InputHookObj != "")
             InputHookObj.Stop()
         LogToConsole("Recording ALL clicks and keys STOPPED. Steps: " MacroSteps.Length)
-        if (ModernMsgBox("Add to Strategy?", "Add recorded actions to current strategy?", "YES|NO") = "YES") {
+        if (RecordModalCall(ModernMsgBox, "Add to Strategy?", "Add recorded actions to current strategy?", "YES|NO") = "YES") {
             for i, step in MacroSteps
                 RecordedSteps.Push(step)
             LogToConsole("Added " MacroSteps.Length " steps to strategy")
@@ -2882,7 +3079,7 @@ CloneTowerHK(*) {
     ActivateRoblox()
     MouseGetPos(&mx, &my)
 
-    idBox := LocalizationInputBox("Enter the tower ID to clone:", "Clone Tower", "w300 h130", "")
+    idBox := RecordModalCall(LocalizationInputBox, "Enter the tower ID to clone:", "Clone Tower", "w300 h130", "")
     if (idBox.Result = "Cancel")
         return
 
@@ -2911,7 +3108,7 @@ BrawlerRepositionHK(*) {
     MouseGetPos(&mx, &my)
 
     if (ActiveRTowerID = "") {
-        idBox := LocalizationInputBox("Enter the tower ID to reposition:", "Repo Brawler", "w300 h130", "")
+        idBox := RecordModalCall(LocalizationInputBox, "Enter the tower ID to reposition:", "Repo Brawler", "w300 h130", "")
         if (idBox.Result = "Cancel")
             return
 
@@ -2923,9 +3120,12 @@ BrawlerRepositionHK(*) {
     } else {
         towerID := ActiveRTowerID
 
+        ; This thread started from a key hotkey, so Hotkey() looks in that hotkey's condition: ~LButton lives under the mouse one.
+        HotIf(IsRecordingMouseActive)
         Hotkey("~LButton", "Off")
         g := KeyWait("LButton", "D")
         Hotkey("~LButton", "On")
+        HotIf(IsRecordingActive)
 
         MouseGetPos(&mx, &my)
 
@@ -2936,6 +3136,66 @@ BrawlerRepositionHK(*) {
 
     RecordedSteps.Push("BrawlerReposition(" towerID ", " mx ", " my ")")
     LogToConsole("Recorded BrawlerReposition(" towerID ", " mx ", " my ")")
+}
+
+; Records the step for a tower ability: the player picks it from the catalog and the mouse position is kept when the ability
+; aims at a point. The ability is NOT used here: UseAbility only runs inside a strategy (it needs RunningStrategy and the
+; placed towers of the run), so the player uses it in game themselves.
+RecordAbilityHK(*) {
+    global Recording, RecordedSteps, RecordAbilityKey
+
+    if (!Recording) {
+        SendEvent(KeyResendText(RecordAbilityKey))
+        return
+    }
+
+    ; Client coordinates: the mouse mode set at the top of the script (PlaceTowerHK relies on it too).
+    MouseGetPos(&mx, &my)
+
+    ; The point is read now (the mouse moves while the player chooses); it only matters for an ability that takes a point.
+    ; The coordinates are relative to the active window, so Roblox must be that window. Its top-level window is the one
+    ; that gets activated (with the Microsoft Store app, GetRobloxHWND returns a child control).
+    robloxTop := RobloxTopHwnd()
+    getRobloxPos(, , &clientW, &clientH)
+    inClient := !!robloxTop && WinActive("ahk_id " robloxTop) = robloxTop
+        && RecordPointInClient(mx, my, clientW, clientH)
+
+    entry := RecordModalCall(RecordAbilityChoose)
+    if (!Recording)
+        return
+    if !IsObject(entry) {
+        ActivateRoblox()
+        return
+    }
+    hasPoint := false
+    decision := RecordAbilityPointDecision(entry.aim, inClient)
+    if (decision = "refuse") {
+        LogToConsole("Use Ability not recorded: " entry.label " needs a point and the mouse (" mx ", " my ") is not over the Roblox window. Put it over the game and press " KeyDisplay(RecordAbilityKey) " again.")
+        ActivateRoblox()
+        return
+    }
+    if (decision = "nopoint")
+        LogToConsole(entry.label " recorded without a point: the mouse was not over the Roblox window.")
+    else if (decision = "ask") {
+        answer := RecordModalCall(LocalizationMsgBox, entry.label " may ask for a point on the map.`nRecord it aimed at the mouse position (" mx ", " my ")?",
+            "Use Ability", "YesNoCancel Iconi")
+        if (!Recording)
+            return
+        if (answer = "Cancel") {
+            ActivateRoblox()
+            return
+        }
+        hasPoint := answer = "Yes"
+    }
+    ActivateRoblox()
+
+    step := RecordAbilityStep(entry, hasPoint, mx, my)
+    if (AbilityParseStep(step, &spec) != "ok") {
+        LogToConsole("Could not record " entry.label ": the step " step " is not valid.")
+        return
+    }
+    RecordedSteps.Push(step)
+    LogToConsole("Recorded " step "; use it in game yourself.")
 }
 
 ActivateRaiseTheDeadHK(*) {
@@ -2984,7 +3244,7 @@ ChangeTargetsHK(*) {
     MouseGetPos(&mx, &my)
 
     if (ActiveRTowerID = "") {
-        idBox := LocalizationInputBox("Enter the tower ID:", "Change Targets", "w300 h100", "")
+        idBox := RecordModalCall(LocalizationInputBox, "Enter the tower ID:", "Change Targets", "w300 h100", "")
         if (idBox.Result = "Cancel")
             return
 
@@ -2997,7 +3257,7 @@ ChangeTargetsHK(*) {
         LastOpenedTowerID := towerID
     }
 
-    targetBox := LocalizationInputBox("Enter the target:", "Change Targets", "w300 h100", "")
+    targetBox := RecordModalCall(LocalizationInputBox, "Enter the target:", "Change Targets", "w300 h100", "")
     if (targetBox.Result = "Cancel")
         return
 
@@ -3324,11 +3584,12 @@ ChangeTargets(towerID, target) {
     canUseAbility := true
 }
 
-; True once a retry loop that began at startedAt has run longer than TowerRetryLimitMs. Then it has already logged the
-; reason, cancelled the placement in hand and freed the abilities, so the caller only has to return.
+; True once a retry loop that began at startedAt (a CapMark) has run longer than TowerRetryLimitMs of play: paused time and 0x
+; time do not count (see CapExpired, which also ends a loop left at 0x). Then it has already logged the reason, cancelled the
+; placement in hand and freed the abilities, so the caller only has to return.
 TowerRetryGiveUp(what, startedAt) {
     global TowerRetryLimitMs
-    if (A_TickCount - startedAt <= TowerRetryLimitMs)
+    if !CapExpired(startedAt, TowerRetryLimitMs)
         return false
     LogToConsole(what " gave up: still failing after " Round(TowerRetryLimitMs / 1000, 1) " s.")
     TowerRetryCleanup()
@@ -3354,7 +3615,7 @@ CloneTower(towerId, x, y, wait := 0) {
     }
 
     if (wait > 0 && !Recording) {
-        Sleep(TimescaleStrategySleepMs(wait, MatchTimescaleStep))
+        StrategyWaitSleep(wait, TimescaleStrategySleepMs(wait, MatchTimescaleStep))
     }
 
     canUseAbility := false
@@ -3362,10 +3623,11 @@ CloneTower(towerId, x, y, wait := 0) {
     SendEvent("{" CancelPlacementKey "}")
     Sleep 50
 
-    retryStart := A_TickCount
+    retryStart := CapMark()
     px := x, py := y
     placeFails := 0
     loop {
+        PauseGate()
         SendEvent("{" CancelPlacementKey "}")
         Click(ScaleX(unfocusX), ScaleY(unfocusY))
         Sleep(120)
@@ -3513,8 +3775,9 @@ BrawlerReposition(towerId, x, y) {
 
     canUseAbility := false
 
-    retryStart := A_TickCount
+    retryStart := CapMark()
     loop {
+        PauseGate()
 
         if (!TowerPlaced(towerID)) {
             LogToConsole("Tower " towerID " not found!")
@@ -3628,7 +3891,7 @@ ActivateRaiseTheDead(wait := 0) {
     global CancelPlacementKey, LastOpenedTowerID, unfocusX, unfocusY, RaiseDeadKey, Recording, MatchTimescaleStep
 
     if (wait > 0 && !Recording) {
-        Sleep(TimescaleStrategySleepMs(wait, MatchTimescaleStep))
+        StrategyWaitSleep(wait, TimescaleStrategySleepMs(wait, MatchTimescaleStep))
     }
 
     SendEvent("{" CancelPlacementKey "}")
@@ -3643,7 +3906,7 @@ ActivateRaiseTheDead(wait := 0) {
 
 
 OnKeyDown(ih, vk, sc) {
-    global MacroSteps, MacroStartTime, MacroRecording, KeyDownTimes
+    global MacroSteps, MacroStartTime, MacroRecording, KeyDownTimes, RecordModalCount
     if (!MacroRecording)
         return
         
@@ -3653,20 +3916,21 @@ OnKeyDown(ih, vk, sc) {
         return
         
     keyId := vk "-" sc
+    currentTime := A_TickCount
     
-    if (KeyDownTimes.Has(keyId))
+    ; Nothing is recorded while one of the macro's dialogs is open or another window is in front of Roblox, and a repeat of
+    ; a held key is not recorded again.
+    if !RecordInputKeyDown(KeyDownTimes, RecordPauseCount(), keyId, currentTime)
         return
         
-    currentTime := A_TickCount
     elapsed := currentTime - MacroStartTime
     MacroStartTime := currentTime
     
-    KeyDownTimes[keyId] := currentTime
     MacroSteps.Push("Sleep(" elapsed ")")
 }
 
 OnKeyUp(ih, vk, sc) {
-    global MacroSteps, MacroStartTime, MacroRecording, KeyDownTimes
+    global MacroSteps, MacroStartTime, MacroRecording, KeyDownTimes, RecordModalCount
     if (!MacroRecording)
         return
         
@@ -3678,11 +3942,11 @@ OnKeyUp(ih, vk, sc) {
     currentTime := A_TickCount
     keyId := vk "-" sc
     
-    holdDuration := 50
-    if (KeyDownTimes.Has(keyId)) {
-        holdDuration := currentTime - KeyDownTimes[keyId]
-        KeyDownTimes.Delete(keyId) 
-    }
+    ; Only a key whose down was recorded is recorded again on its up, and never while a dialog of the macro is open or
+    ; another window is in front of Roblox.
+    holdDuration := RecordInputKeyUp(KeyDownTimes, RecordPauseCount(), keyId, currentTime)
+    if (holdDuration < 0)
+        return
 
     elapsed := currentTime - MacroStartTime
     MacroStartTime := currentTime
@@ -3701,7 +3965,9 @@ OnKeyUp(ih, vk, sc) {
 ^SC02C:: {
     global RecordedSteps, Towers, Recording, Commander
     
-    if (!Recording) {
+    ; Like the other recording keys: only with Roblox in front and none of the macro's dialogs open. In any other window
+    ; Ctrl+Z goes on to that window, where it used to take the last recorded step with it.
+    if (!IsRecordingActive()) {
         Send("^{SC02C}")
         return
     }
@@ -3744,12 +4010,14 @@ OnKeyUp(ih, vk, sc) {
 
 ~RButton:: {
     global MacroRecording, MacroSteps, MacroStartTime, Towers
-    if (!Recording) {
+    ; Same rule as the other mouse hooks: recording and no dialog of the macro open.
+    if (!IsRecordingMouseActive()) {
         return
     }
 
     if (MacroRecording) {
-        MouseGetPos(&mx, &my)
+        if !MouseOverRoblox(&mx, &my)
+            return
         elapsed := A_TickCount - MacroStartTime
         MacroStartTime := A_TickCount
         MacroSteps.Push("Sleep(" elapsed ")")
@@ -3757,7 +4025,9 @@ OnKeyUp(ih, vk, sc) {
         return
     }
 
-    MouseGetPos(&mx, &my)
+    ; A right click on another window (a browser, a menu) must not open the tower's dialog.
+    if !MouseOverRoblox(&mx, &my)
+        return
 
     towerID := ""
 
@@ -3766,7 +4036,7 @@ OnKeyUp(ih, vk, sc) {
         iy1 := t.y - 16
         ix2 := ix1 + 32
         iy2 := iy1 + 32
-        
+
         if (mx >= ix1 && mx <= ix2 && my >= iy1 && my <= iy2) {
             towerID := id
             break
@@ -3774,7 +4044,7 @@ OnKeyUp(ih, vk, sc) {
     }
 
     if (towerID != "")
-        ShowTowerPathDialog(towerID)
+        RecordModalCall(ShowTowerPathDialog, towerID)
 }
 
 global ActivePathSelectTowerID := ""
@@ -4168,6 +4438,13 @@ PlayStrategy() {
     global canUseAbility, MultiplayerEnabled, StateFile, gamemap, difficulty
 
     PhaseSet(StateFile, "match")
+    ; A pause is never carried over from another match: new clocks, no pause, Drop the Beat from scratch.
+    StrategyClockReset()
+    StrategyClockMark(MatchTimescaleStep)
+    BeatReset()
+    StrategyPauseEnv().normalise := StrategyResumeNormalise
+    StrategyPauseEnv().announce := StrategyPauseAnnounceUI
+    RegisterPauseHotkey()
     BatchBeginMatch()
     LobbyFailReset(StateFile)
     IniWrite(gamemap, StateFile, "Earnings", "Map")
@@ -4183,9 +4460,15 @@ PlayStrategy() {
     while (i <= RecordedSteps.Length) {
         step := RecordedSteps[i]
         isMacroStep := RegExMatch(step, "i)^(Click|Send|Sleep)\s*\(")
+        ; The pause waits here: before a normal step and at the entry of a Send/Click stretch, but not inside one (the clean-up
+        ; after a resume cancels a tower still in hand; a Sleep of a second or more in it is pausable by itself, see ExecuteStep).
+        if (!isMacroStep || !StrategyRawStretchOpen())
+            PauseGate()
         ; not between raw steps: a Send may have left a tower in hand for the Click that follows
         if !isMacroStep
             KeepChatClosed()
+        ; Drop the Beat does not press in a stretch of raw steps (it would cancel a tower held in hand).
+        StrategyRawRunNote(step)
 
         if RegExMatch(step, "i)UpgradeTower\s*\(\s*([^,]+?)\s*(?:,\s*(false|true)\s*)?(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?\s*\)", &m) {
             currentID    := Trim(m[1])
@@ -4240,6 +4523,7 @@ PlayStrategy() {
     }
 
     Click(ScaleX(unfocusX), ScaleY(unfocusY))
+    StrategyRawRunNote("")
     LogToConsole("All strategy steps completed...")
     try {
         if TimescaleEndBoostWanted(TimescaleBoostAfterSteps, MatchTimescaleStep)
@@ -4250,6 +4534,7 @@ PlayStrategy() {
         LogToConsole("ERROR setting 2x after last step: '" . e.Message . "'")
     }
     Loop {
+        PauseGate()
         canUseAbility := true
         LastOpenedTowerID := ""
         Sleep 3000
@@ -4266,6 +4551,10 @@ ExecuteStep(step) {
         return
     if TimescaleParseStep(step, &tsValue) {
         SetTimescale(tsValue)
+        return
+    }
+    if TimescaleParseActivate(step, &activateValue) {
+        ActivateTimescaleStep(activateValue)
         return
     }
     if RegExMatch(step, "i)^PursuitPatrol\s*\(\s*([^,]+?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$", &m) {
@@ -4355,7 +4644,7 @@ ExecuteStep(step) {
         return
     }
     if RegExMatch(step, "i)^Sleep\s*\(\s*(\d+)\s*\)$", &m) {
-        Sleep(TimescaleStrategySleepMs(Integer(m[1]), MatchTimescaleStep))
+        StrategyWaitSleep(Integer(m[1]), TimescaleStrategySleepMs(Integer(m[1]), MatchTimescaleStep))
         return
     }
     if RegExMatch(step, "i)Commander\s*:=\s*true") {
@@ -4817,7 +5106,7 @@ CheckRestart() {
 }
 
 RunRoblox(doReload := true) {
-    global VipLink, UseVipServer
+    global VipLink, UseVipServer, CheckPopupsOn, CheckPopupsPeriod
     PlaceID := "3260590327"
     ; A freshly opened Roblox starts the consecutive-loss count from zero.
     LossRestartReset(StateFile)
@@ -4866,7 +5155,8 @@ RunRoblox(doReload := true) {
         }
         ActivateRoblox()
 
-        SetTimer(CheckPopups, 5000)
+        SetTimer(CheckPopups, CheckPopupsPeriod)
+        CheckPopupsOn := true
 
         startTime := A_TickCount
         getRobloxPos(,,&w,&h)
@@ -4918,10 +5208,13 @@ CloseRoblox() {
 		if (windowHeight >= 500) 
 		{
 			ActivateRoblox()
-			PrevKeyDelay := A_KeyDelay
-			SetKeyDelay 500
-			send "{" SC_Esc "}{" SC_L "}{" SC_Enter "}"
-			SetKeyDelay PrevKeyDelay
+			; With the lobby's skill tree open Escape is never sent (see TowerLimitsLobby.ahk): the window is closed below.
+			if !RobloxSkillTreeOpen() {
+				PrevKeyDelay := A_KeyDelay
+				SetKeyDelay 500
+				send "{" SC_Esc "}{" SC_L "}{" SC_Enter "}"
+				SetKeyDelay PrevKeyDelay
+			}
 		}
 		CloseRobloxWindow(5000)
 	}
@@ -4931,6 +5224,27 @@ CloseRoblox() {
 			if RobloxShouldKill(p.Name)
 				ProcessClose p.ProcessID
 	}
+}
+
+; True if the lobby's skill tree looks open (a stopped Re-enforcements read can leave it so). CloseRoblox then closes the window
+; without its Esc, L, Enter keys. If that cannot be checked (a search fails, no window size) it counts as open: closing without the
+; keys costs nothing, an Escape there does. Legacy Mode never opens the tree.
+RobloxSkillTreeOpen() {
+	global LegacyMode
+	if (LegacyMode)
+		return false
+	try {
+		getRobloxPos(,, &rw, &rh)
+		if (rw <= 0 || rh <= 0)
+			return true
+		icon := AdvancedImageSearch("Resources\skills_reenforcements.png", 0, 0, rw, rh, 0.5, 1.6, 0.05)
+		best := 0
+		exitBtn := FindSkillExit(rw, rh, &best)
+		if (icon.status != "success" || best.status != "success")
+			return true
+		return icon.score >= SKILL_ICON_MIN_SCORE || IsObject(exitBtn)
+	}
+	return true
 }
 
 resetCharacter() {
@@ -4979,10 +5293,11 @@ SwitchToNextStrategy(&stratName) {
 }
 
 WaitForLobbyLoad() {
-    global difficulty, MultiplayerEnabled, PlayerRole
+    global difficulty, MultiplayerEnabled, PlayerRole, CheckPopupsOn
     PhaseSet(StateFile, "lobbyload")
 
     SetTimer(CheckPopups, 0)
+    CheckPopupsOn := false
 
     startTime := A_TickCount
     if (difficulty != "Pizza Party" && difficulty != "Badlands II" && difficulty != "Polluted Wasteland II") {
@@ -5023,6 +5338,8 @@ JoinGame() {
         StopStrategy()
         ExitApp()
     }
+    ; The strategy may need more towers than the limit allows: stop here, before joining, if the Re-enforcements skill is too low.
+    TowerLimitCheckBeforeJoin()
     global SendCurrenciesEnabled, WebhookEnabled, difficulty, CollectPlaytimeRewards, PlayerRole, MultiplayerEnabled
     PhaseSet(StateFile, "join")
     getRobloxPos(,, &w, &h)
@@ -5459,6 +5776,10 @@ AcceptInvite(x, y) {
 
 checkCondition(*) {
     global LeaveCondition, PartyMembers
+
+    ; Nobody is acting in a paused match: a check would activate Roblox and click.
+    if StrategyPaused()
+        return
 
     totalPartyMembers := 0
     Loop Parse, PartyMembers, "," {
@@ -6062,25 +6383,42 @@ waitReady() {
     startWatchdog()
 }
 
+; After a language change: the parts of the main window that LocalizationApplyGui does not cover.
+MainLanguageRefresh(*) {
+    global TrayFarmingName, FarmPresetPicker
+    MacroAppearance.Wording()
+    SettingsLayout() ; the checkbox widths depend on the language
+    if IsSet(FarmPresetPicker)
+        FarmingPresetPreview()
+    name := TranslateText("Farming settings")
+    if !(name == TrayFarmingName) {
+        try {
+            A_TrayMenu.Rename(TrayFarmingName, name)
+            TrayFarmingName := name
+        }
+    }
+}
+
 activateTimescale() {
-    global UseTimeScale, TimeScaleMode, TimeScaleMultiplier, difficulty, SettingsFile, AutorunStartTime, MultiplayerEnabled, TimescaleActive, MatchTimescaleStep
+    global UseTimeScale, TimeScaleMode, TimeScaleMultiplier, difficulty, SettingsFile, AutorunStartTime, MultiplayerEnabled, TimescaleActive, MatchTimescaleStep, TimescaleActivateTried, RecordedSteps
     TimescaleActive := false
+    TimescaleActivateTried := false
     MatchTimescaleStep := -1
+    StrategyClockMark(MatchTimescaleStep)
     if (MultiplayerEnabled) {
         return
     }
 
     getRobloxPos(&x, &y, &w, &h)
-    if (UseTimeScale && difficulty != "Pizza Party" && difficulty != "Badlands II" && difficulty != "Polluted Wasteland II") { 
-        budget := IniRead(SettingsFile, "TicketBudget", "Enabled", 0) = 1
-        used := TowerXPNumber(StateFile, "TicketBudget", "Used")
-        balance := TowerXPNumber(SettingsFile, "TicketBudget", "Balance")
-        reserve := TowerXPNumber(SettingsFile, "TicketBudget", "Reserve")
-        cap := TowerXPNumber(SettingsFile, "TicketBudget", "Cap")
-        if budget && !TimescaleBudgetAllows(balance, reserve, cap, used) {
-            LogToConsole("Timescale budget reached. Using normal speed.")
+    if (UseTimeScale && !TimescaleModeExcluded(difficulty)) {
+        ; A strategy with an ActivateTimescale step spends the ticket at that step, not here.
+        if TimescaleStratActivates(RecordedSteps) {
+            LogToConsole("Timescale: this strategy has an ActivateTimescale step, so the ticket is spent there and not at the start.")
             return
         }
+        budget := false, balance := 0, used := 0
+        if !TimescaleTicketBudget(&budget, &balance, &used)
+            return
         LogToConsole("Applying timescale: " TimeScaleMode ". Please, enable UI Navigation Toggle.")
         Click(Round(w*0.5), Round(h*0.5))
 
@@ -6103,36 +6441,21 @@ activateTimescale() {
 
         res := AdvancedImageSearch("Resources/GetMore.png", Round(w * 0.25), Round(h * 0.45), Round(w * 0.50), Round(h * 0.55))
         if (res.status = "success" && res.score >= 0.67) {
-            Click(res.x, res.y+55)
-            LogToConsole("Failed to activate timescale! You are out of tickets.")
-            ; Depletion is marked in state.ini: ONE Discord notice until tickets are available again (re-armed below).
-            ; The mention is only sent if "Timescale Depleted" is on (see lib\WebhookPings.ahk).
-            ; It is only marked if the webhook is active right now (enabled and with a link); otherwise the notice is not lost.
-            if WebhookEnabled && WebhookLink != "" && TimescaleDepletedMark(StateFile)
-                SendToWebhookInstant("Timescale tickets ran out. The macro will continue at normal speed.", 15158332, false, PingMentionFor(SettingsFile, "timescale"))
+            ; Out of tickets: closes the box and sends the one "Timescale Depleted" notice (see TimescaleTicketDepleted).
+            TimescaleTicketDepleted(res)
             ; MatchTimescaleStep stays at -1, so the .strat Timescale= steps are skipped in this match.
 
         } else {
             res := AdvancedImageSearch("Resources/confirm.png", Round(w * 0.25), Round(h * 0.45), Round(w * 0.50), Round(h * 0.55))
             if (res.status = "success" && res.score >= 0.67) {
                 Click(res.x, res.y)
-                TimescaleDepletedClear(StateFile)
-                if budget {
-                    IniWrite(balance - 1, SettingsFile, "TicketBudget", "Balance")
-                    IniWrite(used + 1, StateFile, "TicketBudget", "Used")
-                }
             } else {
                 LogToConsole("failed to activate timescale. the macro can't see the confirm/get more button... (" res.score ")", true)
                 ReloadCounted("activateTimescale")
                 return
             }
 
-            timescales := IniRead(StateFile, "State", "Timescale", 0)
-            timescales := timescales+1
-            LogToConsole("-1 Timescale ticket. Total Timescale Tickets Used: " timescales)
-            SendToWebhookInstant("[" runtime := FormatRuntime(AutorunStartTime) "] -1 Timescale ticket. `n-# Total Timescale Tickets Used: " . timescales, 12370112, false)
-            IniWrite(timescales, StateFile, "State", "Timescale")
-            IniWrite(1, StateFile, "Earnings", "TimescaleUsed")
+            TimescaleTicketSpent(budget, balance, used)
             TimescaleActive := true
 
             Sleep(250)
@@ -6146,12 +6469,377 @@ activateTimescale() {
                 Send("{Enter}")
             }
             MatchTimescaleStep := TimescaleStepForMode(TimeScaleMode)
+            StrategyClockMark(MatchTimescaleStep)
             TimeScaleMultiplier := TimescaleStepMultiplier(MatchTimescaleStep)
         }
 
         Send("{sc02B}")
         Send("#")
     }
+}
+
+; Budget gate of the ticket (the "TicketBudget" settings), for the start of the match and the ActivateTimescale step alike.
+; Returns false (and logs it) when the budget is used up; budget / balance / used are for TimescaleTicketSpent.
+TimescaleTicketBudget(&budget, &balance, &used) {
+    global SettingsFile, StateFile
+    budget := IniRead(SettingsFile, "TicketBudget", "Enabled", 0) = 1
+    used := TowerXPNumber(StateFile, "TicketBudget", "Used")
+    balance := TowerXPNumber(SettingsFile, "TicketBudget", "Balance")
+    reserve := TowerXPNumber(SettingsFile, "TicketBudget", "Reserve")
+    cap := TowerXPNumber(SettingsFile, "TicketBudget", "Cap")
+    if budget && !TimescaleBudgetAllows(balance, reserve, cap, used) {
+        LogToConsole("Timescale budget reached. Using normal speed.")
+        return false
+    }
+    return true
+}
+
+; Books one spent ticket once the Confirm box was accepted: clears the depleted mark, the budget, the running total, the
+; Discord notice and the "ticket used" flag of the match.
+TimescaleTicketSpent(budget, balance, used) {
+    global StateFile, SettingsFile, AutorunStartTime
+    TimescaleDepletedClear(StateFile)
+    if budget {
+        IniWrite(balance - 1, SettingsFile, "TicketBudget", "Balance")
+        IniWrite(used + 1, StateFile, "TicketBudget", "Used")
+    }
+    timescales := IniRead(StateFile, "State", "Timescale", 0)
+    timescales := timescales+1
+    LogToConsole("-1 Timescale ticket. Total Timescale Tickets Used: " timescales)
+    runtime := FormatRuntime(AutorunStartTime)
+    SendToWebhookInstant("[" runtime "] -1 Timescale ticket. `n-# Total Timescale Tickets Used: " . timescales, 12370112, false)
+    IniWrite(timescales, StateFile, "State", "Timescale")
+    IniWrite(1, StateFile, "Earnings", "TimescaleUsed")
+}
+
+; The "Get More" box (out of tickets): closes it and sends the one Discord notice. res = the image search result of GetMore.png.
+TimescaleTicketDepleted(res) {
+    global StateFile, SettingsFile, WebhookEnabled, WebhookLink
+    Click(res.x, res.y+55)
+    LogToConsole("Failed to activate timescale! You are out of tickets.")
+    ; Depletion is marked in state.ini: ONE Discord notice until tickets are available again (re-armed when a ticket is spent).
+    ; The mention is only sent if "Timescale Depleted" is on (see lib\WebhookPings.ahk).
+    ; It is only marked if the webhook is active right now (enabled and with a link); otherwise the notice is not lost.
+    if WebhookEnabled && WebhookLink != "" && TimescaleDepletedMark(StateFile)
+        SendToWebhookInstant("Timescale tickets ran out. The macro will continue at normal speed.", 15158332, false, PingMentionFor(SettingsFile, "timescale"))
+}
+
+; Keeps the match state in step with the speed the macro believes (or reads) the game is at; -1 = no ticket active.
+TimescaleAdopt(step) {
+    global MatchTimescaleStep, TimescaleActive, TimeScaleMultiplier
+    MatchTimescaleStep := step
+    StrategyClockMark(MatchTimescaleStep)
+    TimescaleActive := (step >= 0 && step != 2)
+    TimeScaleMultiplier := TimescaleStepMultiplier(step)
+}
+
+; One click on the speed button for TimescaleChangeSpeed: false (no click) if the strategy was stopped or Roblox lost focus.
+TimescaleClickButton(tx, ty) {
+    global RunningStrategy
+    if (!RunningStrategy || !IsRobloxActive())
+        return false
+    Click(tx, ty)
+    return true
+}
+
+; Reads the speed button: 0..4 = the speed it shows, TIMESCALE_LOCKED = locked (no ticket), -1 = could not read.
+; OFF until the reader is checked in the game (TIMESCALE_READ_VERIFIED in lib\Timescale.ahk): then it always says -1 and the
+; macro changes the speed blind. The button box and the label box are from screenshots on a 1920x1009 client, scaled like the
+; rest of the macro; the three colour samples sit on the body of the button above the arrows and the label.
+TimescaleReadButton() {
+    if (!TIMESCALE_READ_VERIFIED)
+        return -1
+    ; With another window in front the screen shows something else: not a reading.
+    if (!IsRobloxActive())
+        return -1
+    try {
+        votes := Map()
+        for rgb in TimescaleSampleColors() {
+            kind := TimescaleClassifyColor(rgb)
+            votes[kind] := votes.Has(kind) ? votes[kind] + 1 : 1
+        }
+        color := ""
+        for kind, n in votes {
+            if (kind != "" && n >= 2)
+                color := kind
+        }
+        if (color = "gray" || color = "")
+            return TimescaleReadCombine(color, -1)
+        return TimescaleReadCombine(color, color = "green" ? TimescaleReadLabel() : -1)
+    } catch {
+        return -1
+    }
+}
+
+; The three colour samples (0xRRGGBB) of the button body, in client coordinates scaled like the rest; [] if they cannot be read.
+TimescaleSampleColors() {
+    colors := []
+    try {
+        for point in [[624, 944], [650, 944], [664, 944]]
+            colors.Push(PixelGetColor(ScaleX(point[1]), ScaleY(point[2]), "RGB"))
+    } catch {
+        return []
+    }
+    return colors
+}
+
+; OCR of the label under the button (scale 4, in colour and then inverted): the step, or -1 if it is not sure or the two disagree.
+TimescaleReadLabel() {
+    rect := RobloxCaptureRect()
+    if (rect = "")
+        return -1
+    origin := StrSplit(rect, "|")
+    lx := origin[1] + ScaleX(626), ly := origin[2] + ScaleY(976)
+    lw := ScaleX(48), lh := ScaleY(24)
+    found := -1
+    for options in [{lang: "en-US", scale: 4}, {lang: "en-US", scale: 4, invertcolors: 1}] {
+        pBitmap := 0, hBitmap := 0
+        try {
+            pBitmap := Gdip_BitmapFromScreen(lx "|" ly "|" lw "|" lh)
+            if (pBitmap <= 0)
+                return -1
+            hBitmap := Gdip_CreateHBITMAPFromBitmap(pBitmap)
+            if (!hBitmap)
+                return -1
+            text := OCR.FromBitmap(hBitmap, options).Text
+        } finally {
+            if (hBitmap)
+                DeleteObject(hBitmap)
+            if (pBitmap > 0)
+                Gdip_DisposeImage(pBitmap)
+        }
+        step := TimescaleReadStepFromText(text)
+        if (step >= 0 && found >= 0 && step != found)
+            return -1
+        if (step >= 0)
+            found := step
+    }
+    return found
+}
+
+; True while the strategy runs and Roblox has the focus; if the focus was lost it asks for it back (once) and checks again.
+; Checked right before every click and mouse move of the ActivateTimescale step.
+TimescaleFocus() {
+    global RunningStrategy
+    if (!RunningStrategy)
+        return false
+    if (IsRobloxActive())
+        return true
+    return ActivateRoblox() && RunningStrategy && IsRobloxActive()
+}
+
+; Click / mouse move of the ActivateTimescale step: nothing is sent unless TimescaleFocus() says it is safe.
+TimescaleStepClick(x, y) {
+    if (!TimescaleFocus())
+        return false
+    Click(x, y)
+    return true
+}
+
+TimescaleStepMove(x, y) {
+    if (!TimescaleFocus())
+        return false
+    MouseMove(x, y)
+    return true
+}
+
+; A box that is open and was not recognized (or did not accept Confirm): Cancel, then the click away from the box, so no later
+; click lands on Confirm. Cancel is at 957,652 of the 1920x1009 base (measured in a screenshot).
+TimescaleCancelBox() {
+    global unfocusX, unfocusY
+    if (!TimescaleStepClick(ScaleX(957), ScaleY(652))) {
+        LogToConsole("ActivateTimescale: could not press Cancel (the strategy stopped or Roblox lost focus)")
+        return false
+    }
+    Sleep(80)
+    TimescaleStepClick(ScaleX(unfocusX), ScaleY(unfocusY))
+    return true
+}
+
+; .strat ActivateTimescale(2x) step: spends the ticket here instead of at the start of the match, then goes to the speed.
+; Main decides whether tickets are spent (Timescale on, not party, not an excluded mode, budget), the strategy decides when.
+; Mid-match there is no keyboard navigation of the UI: one click on the speed button opens the Unlock box, and the Confirm /
+; Get More boxes are searched for a bounded time (TimescaleActivateAttempt). Never reloads or aborts the match; after one try
+; it is not tried again in this match.
+ActivateTimescaleStep(valueText) {
+    global RunningStrategy, UseTimeScale, MultiplayerEnabled, difficulty, MatchTimescaleStep, TimescaleActivateTried
+    global canUseAbility
+
+    if (!RunningStrategy)
+        return false
+    targetStep := 0, label := ""
+    if (!TimescaleActivateTarget(valueText, &targetStep, &label)) {
+        LogToConsole("Invalid ActivateTimescale value: " valueText " (use 1.5x or 2x)")
+        return false
+    }
+    if (!UseTimeScale) {
+        LogToConsole("Skipped ActivateTimescale=" label " (Timescale is off in the macro)")
+        return false
+    }
+    if (MatchTimescaleStep >= 0) {
+        LogToConsole("ActivateTimescale=" label ": the ticket is already active in this match, only changing the speed")
+        return SetTimescale(valueText)
+    }
+    if (TimescaleActivateTried) {
+        LogToConsole("Skipped ActivateTimescale=" label " (the ticket was already tried in this match)")
+        return false
+    }
+    if (MultiplayerEnabled || TimescaleModeExcluded(difficulty)) {
+        LogToConsole("Skipped ActivateTimescale=" label " (no timescale tickets in this mode)")
+        return false
+    }
+    budget := false, balance := 0, used := 0
+    if !TimescaleTicketBudget(&budget, &balance, &used)
+        return false
+    if (!IsRobloxActive() && !ActivateRoblox()) {
+        LogToConsole("Skipped ActivateTimescale=" label " (Roblox is not active)")
+        return false
+    }
+
+    prevAbility := canUseAbility
+    canUseAbility := false
+    try {
+        outcome := TimescaleActivateAttempt(label, budget, balance, used)
+    } finally {
+        canUseAbility := prevAbility
+    }
+
+    if (outcome = "abort") {
+        LogToConsole("ActivateTimescale=" label ": stopped (the strategy stopped or Roblox lost focus), no ticket counted")
+        return false
+    }
+    if (outcome = "manual")
+        return false
+    if (outcome = "active") {
+        LogToConsole("ActivateTimescale=" label ": the speed button already reads active, no ticket spent")
+        return SetTimescale(valueText)
+    }
+    if (outcome = "spent") {
+        ; The Confirm box is gone, so the ticket IS spent and already counted. A button that then still reads locked (three grey
+        ; readings over about a second) only means the speed cannot be changed.
+        Sleep(250)
+        io := Map("read", TimescaleReadButton, "sleep", (ms) => Sleep(ms))
+        if (TimescaleReadButton() = TIMESCALE_LOCKED && TimescaleConfirmLocked(io) = TIMESCALE_LOCKED) {
+            LogToConsole("ActivateTimescale=" label ": the ticket was counted, but the speed button still reads locked; staying at normal speed")
+            TimescaleAdopt(-1)
+            return false
+        }
+        return SetTimescale(valueText)
+    }
+    if (outcome = "getmore")
+        return false
+    if (outcome = "stuck")
+        LogToConsole("ActivateTimescale=" label ": the Confirm box did not close, pressed Cancel; no ticket counted, staying at normal speed")
+    else
+        LogToConsole("ActivateTimescale=" label ": the macro can't see the confirm/get more box, pressed Cancel; staying at normal speed")
+    return false
+}
+
+; The part of ActivateTimescaleStep that touches the screen (the caller holds canUseAbility closed). Returns how it ended:
+; "abort" (stopped / lost focus, nothing counted), "manual" (the button already looks active, not pressed), "active" (the reader
+; sees an active button: adopted), "getmore" (out of tickets), "none" (no box seen), "stuck" (Confirm never closed), "spent"
+; (the box closed: the ticket is counted and the match is at 1x).
+TimescaleActivateAttempt(label, budget, balance, used) {
+    global CancelPlacementKey, unfocusX, unfocusY, LastOpenedTowerID, needtocheckTowerUI, TimescaleActivateTried
+
+    getRobloxPos(&x, &y, &w, &h)
+    if (!TimescaleFocus())
+        return "abort"
+    SendEvent("{" CancelPlacementKey "}")
+    Sleep(50)
+    if (!TimescaleStepClick(ScaleX(unfocusX), ScaleY(unfocusY)))
+        return "abort"
+    Sleep(80)
+    LastOpenedTowerID := ""
+    needtocheckTowerUI := true
+
+    ; With the reader on, a button that already reads active has no box to confirm: take what it shows.
+    read := TimescaleReadButton()
+    if (read >= 0) {
+        TimescaleAdopt(read)
+        return "active"
+    }
+    ; The ticket may have been activated by hand: pressing the button would then change the speed instead.
+    if (TimescaleLooksActive(TimescaleSampleColors())) {
+        LogToConsole("ActivateTimescale=" label ": the speed button looks already active, not clicking")
+        return "manual"
+    }
+
+    tx := ScaleX(650)
+    ty := ScaleY(950)
+    if (!TimescaleStepMove(tx, ty))
+        return "abort"
+    Sleep(40)
+    if (!TimescaleStepClick(tx, ty))
+        return "abort"
+    TimescaleActivateTried := true
+    Sleep(250)
+
+    outcome := "none"
+    res := {score: 0}
+    Loop 12 {
+        if (!TimescaleFocus())
+            return "abort"
+        res := AdvancedImageSearch("Resources/GetMore.png", Round(w * 0.25), Round(h * 0.45), Round(w * 0.50), Round(h * 0.55))
+        if (res.status = "success" && res.score >= 0.67) {
+            if (!TimescaleFocus())
+                return "abort"
+            TimescaleTicketDepleted(res)
+            return "getmore"
+        }
+        res := AdvancedImageSearch("Resources/confirm.png", Round(w * 0.25), Round(h * 0.45), Round(w * 0.50), Round(h * 0.55))
+        if (res.status = "success" && res.score >= 0.67) {
+            if (!TimescaleStepClick(res.x, res.y))
+                return "abort"
+            outcome := "confirm"
+            break
+        }
+        Sleep(250)
+    }
+    if (outcome = "none") {
+        LogToConsole("ActivateTimescale=" label ": no confirm/get more box seen (" res.score ")")
+        TimescaleCancelBox()
+        return "none"
+    }
+
+    ; Confirm was pressed: the ticket counts only once the box is gone (about 2 s; one more click if it is still there at about
+    ; 1 s). A search that fails (status other than success), a lost focus or a stop is "not known", never "gone"; then the ticket is
+    ; counted as spent, since the box may well have closed.
+    state := ""
+    reclicked := false
+    Loop 9 {
+        if (A_Index > 1)
+            Sleep(250)
+        if (!TimescaleFocus()) {
+            state := "unknown"
+            break
+        }
+        probe := AdvancedImageSearch("Resources/confirm.png", Round(w * 0.25), Round(h * 0.45), Round(w * 0.50), Round(h * 0.55))
+        if (probe.status != "success") {
+            state := "unknown"
+        } else if (probe.score >= 0.67) {
+            state := "visible"
+            if (A_Index = 5 && !reclicked) {
+                reclicked := true
+                if (!TimescaleStepClick(probe.x, probe.y)) {
+                    state := "unknown"
+                    break
+                }
+            }
+        } else {
+            state := "gone"
+            break
+        }
+    }
+    if (state = "visible") {
+        TimescaleCancelBox()
+        return "stuck"
+    }
+    if (state = "unknown")
+        LogToConsole("ActivateTimescale=" label ": could not tell whether the Confirm box closed; counting the ticket as spent")
+    TimescaleTicketSpent(budget, balance, used)
+    TimescaleAdopt(2)
+    return "spent"
 }
 
 ; Waits ms of game time at the speed actually active in this match.
@@ -6192,8 +6880,9 @@ GameRetryWait(ms, noticeVisible := 0) {
 
 ; .strat Timescale=... step: changes the speed during the match by pressing the game button.
 ; Only acts if the ticket was activated in this match (MatchTimescaleStep >= 0); without a ticket the step is skipped.
+; The clicks go through TimescaleChangeSpeed: blind (counted) while the button reader is off, confirmed by reading when it is on.
 SetTimescale(modeStr) {
-    global MatchTimescaleStep, TimescaleActive, TimeScaleMultiplier
+    global MatchTimescaleStep
     global CancelPlacementKey, unfocusX, unfocusY, LastOpenedTowerID
     global canUseAbility, needtocheckTowerUI, RunningStrategy
 
@@ -6212,8 +6901,12 @@ SetTimescale(modeStr) {
         return false
     }
     if (presses = 0) {
-        LogToConsole("Timescale is already " label)
-        return true
+        ; With the reader on, what the button shows beats what was counted (-1 = no reading, off: as before).
+        shown := TimescaleReadButton()
+        if (shown = -1 || shown = targetStep) {
+            LogToConsole("Timescale is already " label)
+            return true
+        }
     }
     if (!IsRobloxActive() && !ActivateRoblox()) {
         LogToConsole("Skipped Timescale=" label " (Roblox is not active)")
@@ -6239,19 +6932,23 @@ SetTimescale(modeStr) {
         MouseMove(tx, ty)
         Sleep(40)
         prevLabel := TimescaleStepLabel(MatchTimescaleStep)
-        Loop presses {
-            if (!RunningStrategy || !IsRobloxActive())
-                return false
-            Click(tx, ty)
-            ; Counts the real step: if interrupted midway, the state reflects the clicks sent.
-            MatchTimescaleStep := Mod(MatchTimescaleStep + 1, 5)
-            TimescaleActive := (MatchTimescaleStep != 2)
-            TimeScaleMultiplier := TimescaleStepMultiplier(MatchTimescaleStep)
-            Sleep(100)
-        }
+        ; TimescaleAdopt counts the real step after each click: if interrupted midway, the state reflects the clicks sent.
+        io := Map("read", TimescaleReadButton, "click", TimescaleClickButton.Bind(tx, ty), "step", TimescaleAdopt,
+            "sleep", (ms) => Sleep(ms), "log", (text) => LogToConsole(text))
+        change := TimescaleChangeSpeed(targetStep, MatchTimescaleStep, io)
+        if (change.aborted)
+            return false
         MouseMove(ScaleX(unfocusX), ScaleY(unfocusY))
+        if (change.locked) {
+            LogToConsole("Skipped Timescale=" label " (the speed button reads locked: no ticket active)")
+            return false
+        }
+        if (!change.ok) {
+            LogToConsole("Timescale=" label " was not reached: the speed is " TimescaleStepLabel(MatchTimescaleStep) " after " change.clicks "x click")
+            return false
+        }
 
-        LogToConsole("Changed timescale: " prevLabel " -> " label " (" presses "x click)")
+        LogToConsole("Changed timescale: " prevLabel " -> " label " (" change.clicks "x click)")
         return true
     } finally {
         canUseAbility := prevAbility
@@ -6377,13 +7074,15 @@ SpawnTower(X, Y, slotNumber, towerID) {
 
     placeAttempts := 0
     attemptMultiplier := 1
-    startTime := A_TickCount
+    ; The 5 minutes are of play on the pause clock: paused time does not count.
+    startTime := PauseClockNow()
     canUseAbility := false
 
     Loop {
+        PauseGate()
         placeAttempts++
 
-        if (A_TickCount - startTime > 300000) {
+        if (PauseClockNow() - startTime > 300000) {
             LogToConsole("Tower placement timed out (5+ minutes). Reloading the macro...")
             SafeReload("SpawnTower: 5 min")
             return
@@ -6445,7 +7144,7 @@ SpawnTower(X, Y, slotNumber, towerID) {
                 LogToConsole("Cannot place here! Trying to place tower in different spots...")
                 
                 for index, offset in offsets {
-                    if (A_TickCount - startTime > 300000) {
+                    if (PauseClockNow() - startTime > 300000) {
                         LogToConsole("Tower placement timed out during offset retry. Reloading the macro...")
                         SafeReload("SpawnTower: offset retry")
                         return
@@ -6481,7 +7180,7 @@ SpawnTower(X, Y, slotNumber, towerID) {
 }
 
 SellTower(towerID) {
-    global Towers, unfocusX, unfocusY
+    global Towers, unfocusX, unfocusY, LastOpenedTowerID
 
     if (!TowerPlaced(towerID)) {
         LogToConsole("Tower " towerID " not found for selling!")
@@ -6522,9 +7221,13 @@ SellTower(towerID) {
         }
 
         LogToConsole("Tower " towerID " sold successfully")
-        if (Towers[towerID].hwnd) {
-            WinClose("ahk_id " Towers[towerID].hwnd)
+        ; In a replay the tower has no indicator window (no hwnd): reading it threw after the sale, so the tower stayed in
+        ; Towers and the step was logged as an error.
+        if (HasProp(Towers[towerID], "hwnd") && Towers[towerID].hwnd) {
+            try WinClose("ahk_id " Towers[towerID].hwnd)
         }
+        ; No panel is open after a sale. Before the delete: the abilities timer reopens Towers[LastOpenedTowerID].
+        LastOpenedTowerID := ""
         Towers.Delete(towerID)
         return true
     }
@@ -6562,13 +7265,15 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
     attempts := 0
 
     upgTime := A_TickCount
-    lastBuy := A_TickCount
+    lastBuy := CapMark()
 
     Sleep(20)
 
     Loop {
+        PauseGate()
         ; Every path of this loop (menu retries, missing ResV1) passes through here, so none can wait forever.
-        if (A_TickCount - lastBuy > UpgradeStallMs) {
+        ; The stall is measured in play time: neither a pause nor 0x counts (CapExpired also ends it if left at 0x).
+        if CapExpired(lastBuy, UpgradeStallMs) {
             LogToConsole("Tower " towerID ": no upgrade bought for " Round(UpgradeStallMs / 1000, 1) " s (" (totalUpgrades - upgradesDone) " still pending), skipping them.")
             canUseAbility := true
             return -1
@@ -6596,6 +7301,8 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
                 }
                 variation := Random(-4, 4)
                 Click(targetX, targetY + ScaleY(variation))
+                ; A resume forgot the open tower (StrategyResumeNormalise): this click opens it again.
+                LastOpenedTowerID := towerID
                 Sleep(100)
                 continue
             } else {
@@ -6682,7 +7389,7 @@ UpgradeTower(towerID, skipOpen := false, totalUpgrades := 1, path := 0, pathLeve
             Towers[towerID].level += 1
             SpatialTrackUpgrade(towerID, path, pathLevel)
             upgradesDone++
-            lastBuy := A_TickCount
+            lastBuy := CapMark()
             LogToConsole("Tower " towerID " upgraded to level " Towers[towerID].level " (" upgradesDone "/" totalUpgrades ")")
             UpdateTowerIndicator(towerID)
 
@@ -6799,8 +7506,11 @@ CheckPopups(*) {
 UseAbilities(*) {
     global ChainKey, BeatKey, CaravanKey, CancelPlacementKey, TimeScaleMultiplier, AutoSkip, AbilitySpam
     global autoChain, autoCaravan, autoDropTheBeat, Commander, unfocusX, unfocusY, canUseAbility
-    global LastOpenedTowerID, Towers, TimescaleActive, needtocheckTowerUI
+    global LastOpenedTowerID, Towers, TimescaleActive, needtocheckTowerUI, MatchTimescaleStep
     static LastChainTime := 0, LastDropTime := 0, LastCaravanTime := 0
+
+    if StrategyPaused()
+        return
 
     if (!canUseAbility) {
         return
@@ -6824,7 +7534,12 @@ UseAbilities(*) {
         chainInterval := 10
     }
 
-    if (AutoSkip = "ON") {
+    ; While the strategy may have a tower in hand (a run of raw steps, or a Send with no Click after it yet), the cancel key
+    ; and the clicks of Auto Skip, Call of Arms and Support Caravan would drop that tower or place it somewhere else: they
+    ; wait for a later tick, as Drop the Beat does (BeatTick).
+    towerInHand := StrategyRawRun() || StrategySendOpen()
+
+    if (AutoSkip = "ON" && !towerInHand) {
         res := AdvancedImageSearch("Resources/Skip.png", Round(A_ScreenWidth * 0.3), 0, Round(A_ScreenWidth * 0.7), Round(A_ScreenHeight * 0.35), 0.5, 1.5)
         if (res.status = "success" && res.score >= 0.65) {
             Sleep(200)
@@ -6841,7 +7556,7 @@ UseAbilities(*) {
         }
     }
 
-    if (autoChain = "ON" && Commander && (A_TickCount - LastChainTime > chainInterval * 1000 / multiplier)) {
+    if (autoChain = "ON" && !towerInHand && Commander && (A_TickCount - LastChainTime > chainInterval * 1000 / multiplier)) {
         canUseAbility := false
         canBeUpgraded := false
         if (LastOpenedTowerID != "") {
@@ -6860,7 +7575,7 @@ UseAbilities(*) {
         needtocheckTowerUI := true
     }
 
-    if (autoCaravan = "ON" && (A_TickCount - LastCaravanTime > caravanInterval * 1000 / multiplier)) {
+    if (autoCaravan = "ON" && !towerInHand && (A_TickCount - LastCaravanTime > caravanInterval * 1000 / multiplier)) {
 
         foundCommander := false
         for name, towerID in Towers {
@@ -6894,7 +7609,10 @@ UseAbilities(*) {
         needtocheckTowerUI := true
     }
 
-    if (autoDropTheBeat = "ON" && Towers.Has("DJ") && Towers["DJ"].level >= 3 && (A_TickCount - LastDropTime > 28000 / multiplier)) {
+    ; Drop the Beat is stepped once per tick (see BeatTick): a stunned DJ is retried on a later tick, so it never holds the
+    ; strategy up. The cycle and the retries are measured on the cap clock: neither a pause nor 0x counts.
+    beatWanted := autoDropTheBeat = "ON" && Towers.Has("DJ") && Towers["DJ"].level >= 3
+    if (BeatTick(beatWanted, LastDropTime, 28000 / multiplier, MatchTimescaleStep, BeatStunnedNow) = "attempt") {
 
         canBeUpgraded := false
 
@@ -6904,30 +7622,16 @@ UseAbilities(*) {
             Sleep(100)
         }
 
-        stunTries := 0
-        Loop {
-            LastDropTime := A_TickCount
-            SendEvent("{" BeatKey "}")
-
-            Sleep 350
-            getRobloxPos(,,&w,&h)
-            x1 := Round(w * 0.2)
-            y1 := Round(h * 0.18)
-            x2 := Round(w * 0.7)
-            y2 := Round(h * 0.3)
-            if (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "stunned"],,["need", "more", "to"],"\$|\d")) {
-                stunTries++
-                if (stunTries >= 5) {
-                    LogToConsole("Drop the Beat is still stunned after 5 attempts, giving up until the next cycle.")
-                    break
-                }
-                LogToConsole("Failed to use Drop the Beat! The tower is stunned! Retrying...")
-                GameRetryWait(4400, () => (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "stunned"],,["need", "more", "to"],"\$|\d")))
-            } else {    
-                LogToConsole("Successfully used Drop the Beat")
-                break
-            }
-        }
+        LastDropTime := CapClockNow()
+        SendEvent("{" BeatKey "}")
+        Sleep 350
+        outcome := BeatAfterAttempt(BeatStunnedNow(), TimescaleGameMs(4400, MatchTimescaleStep))
+        if (outcome = "giveup")
+            LogToConsole("Drop the Beat is still stunned after 5 attempts, giving up until the next cycle.")
+        else if (outcome = "retry")
+            LogToConsole("Failed to use Drop the Beat! The tower is stunned! Retrying...")
+        else
+            LogToConsole("Successfully used Drop the Beat")
 
         if (LastOpenedTowerID != "" && LastOpenedTowerID != "DJ") {
             Click(Towers[LastOpenedTowerID].x, Towers[LastOpenedTowerID].y)
@@ -6937,6 +7641,16 @@ UseAbilities(*) {
         canUseAbility := true
         needtocheckTowerUI := true
     }
+}
+
+; Whether the "stunned" notice is on screen right now (the notice strip near the top of the game window).
+BeatStunnedNow() {
+    getRobloxPos(,,&w,&h)
+    x1 := Round(w * 0.2)
+    y1 := Round(h * 0.18)
+    x2 := Round(w * 0.7)
+    y2 := Round(h * 0.3)
+    return (ImageSearch(&fx,&fy,x1,y1,x2,y2, "*Trans000000 *50 " A_WorkingDir "/Resources/stunned.png") || ReadMessage(["error", "that", "cannot", "cann", "activated", "while", "stunned"],,["need", "more", "to"],"\$|\d")) ? true : false
 }
 
 SetDJTrack(track) {

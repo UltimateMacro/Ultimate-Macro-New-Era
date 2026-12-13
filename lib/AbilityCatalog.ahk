@@ -280,15 +280,18 @@ AbilityModeLooks() {
 
 ; Waits for the mode after the key: `threshold` changed samples against `before` in AbilityModeLooks() looks in a row. Returns
 ; { ok, reason, delta }. rejection() is the message of the game, or ""; timeLeft() says whether the wait goes on. A mode that
-; is half way when the time ends is decided with one more look.
+; is half way when the time ends is decided with one more look. It always takes AbilityModeLooks() looks, even when the time
+; is over before the first one (the PC stalled right after the key): fewer looks could never see a mode.
 AbilityWaitMode(before, threshold, look, delta, rejection, pause, timeLeft) {
     best := 0
     inRow := 0
-    while (timeLeft.Call() || inRow > 0) {
+    looks := 0
+    while (timeLeft.Call() || inRow > 0 || looks < AbilityModeLooks()) {
         message := rejection.Call()
         if (message != "")
             return { ok: false, reason: message, delta: best }
         changed := delta.Call(before, look.Call())
+        looks += 1
         best := Max(best, changed)
         inRow := (changed >= threshold) ? inRow + 1 : 0
         if (inRow >= AbilityModeLooks())

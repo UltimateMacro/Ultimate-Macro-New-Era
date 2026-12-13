@@ -148,6 +148,23 @@
   font-weight: 600;
 }
 
+.sl-loose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border-bottom: 1px solid var(--rule-strong);
+  background: var(--surface);
+}
+
+.sl-loose-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
 .sl-pick {
   padding: var(--s-1) var(--s-2);
   background: var(--accent);
@@ -439,6 +456,10 @@
 
 .sl-issue.is-warn .sl-ic {
   color: var(--warn);
+}
+
+.sl-issue.is-info .sl-ic {
+  color: var(--accent-text);
 }
 
 /* An issue that leads to the tower on the map. */

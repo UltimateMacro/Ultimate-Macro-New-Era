@@ -152,7 +152,7 @@ FarmingCommit(section) {
 }
 
 FarmingFeedback(section, message := "") {
-    FarmAutosaveStatus[section].Text := TranslateText(message)
+    LocalizationSetText(FarmAutosaveStatus[section], message)
 }
 
 FarmingQueueShow(*) {

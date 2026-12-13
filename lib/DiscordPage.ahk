@@ -163,7 +163,7 @@ DiscordDependencies() {
 }
 
 DiscordStatus(message := "") {
-    DiscordPageStatus.Text := TranslateText(message)
+    LocalizationSetText(DiscordPageStatus, message)
 }
 
 DiscordQueueField(spec, ctrl, *) {
@@ -267,7 +267,7 @@ DiscordTestConnection(bot, ctrl, *) {
         request.Send(JSON.Stringify(Map("content","Ultimate Macro connection test.")))
         DiscordStatus(request.Status >= 200 && request.Status < 300 ? "Test message sent." : "")
         if !(request.Status >= 200 && request.Status < 300)
-            DiscordPageStatus.Text := TF("Connection test failed (HTTP {status}).",Map("status",request.Status))
+            LocalizationSetText(DiscordPageStatus, "Connection test failed (HTTP {status}).", Map("status",request.Status))
     } catch {
         DiscordStatus("Connection test failed.")
     } finally ctrl.Enabled := true
@@ -284,8 +284,8 @@ PartyAutosaveInit() {
 PartyAutosave(*) {
     try {
         SaveAllSettingsMULTIPLAYER(0)
-        PartySaveStatus.Text := ""
+        LocalizationSetText(PartySaveStatus, "")
     } catch {
-        PartySaveStatus.Text := TranslateText("Couldn't save settings.")
+        LocalizationSetText(PartySaveStatus, "Couldn't save settings.")
     }
 }

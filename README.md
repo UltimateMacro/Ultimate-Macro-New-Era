@@ -1,4 +1,4 @@
-# Ultimate Macro v1.3.3g
+# Ultimate Macro v1.4.3
 
 Ultimate Macro is a Windows automation tool for Tower Defense Simulator (TDS) on Roblox. It uses AutoHotkey v2, local input automation and image recognition to record and replay strategies.
 

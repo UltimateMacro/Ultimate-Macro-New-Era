@@ -42,6 +42,7 @@
     copy: 'M5.5 5.5h7v8h-7z M3.5 10.5v-8h7',
     trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5',
     warn: 'M8 2.5l6 10.5H2z M8 6.8v3 M8 11.6h.01',
+    info: 'M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 0 0 0-11.6z M8 7.4v3.6 M8 5.2h.01',
     error: 'M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 0 0 0-11.6z M8 5v3.6 M8 10.8h.01',
     target: 'M8 2v3M8 11v3M2 8h3M11 8h3 M8 6.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 0 0 0-2.8z',
     x: 'M4 4l8 8M12 4l-8 8',
@@ -63,6 +64,13 @@
     return svg;
   }
   const KIND_ICON = { place: 'place', upgrade: 'upgrade', target: 'target', wait: 'clock', ability: 'bolt', dj: 'bolt', autoskip: 'bolt', spatial: 'move', click: 'click' };
+  // A note (level info) is shown on its row but is not an issue: it is not counted and the Issues filter skips it.
+  const hasIssue = (step) => (step.issues || []).some((i) => i.level !== 'info');
+  // Steps that name a tower nobody places (the unknown_tower issue). One that is used before its tower is placed
+  // (not_placed_yet) only has to move, so it is not loose.
+  const isLoose = (step) => (step.issues || []).some((i) => i.code === 'unknown_tower');
+  const looseLines = (steps) => [...new Set((Array.isArray(steps) ? steps : []).filter(isLoose).flatMap((s) => s.lines))].sort((a, b) => a - b);
+
   // The type chips: Utility is every step that is not a placement, an upgrade or a target change.
   const KINDS = [['', 'All'], ['place', 'Place'], ['upgrade', 'Upgrade'], ['target', 'Target'], ['utility', 'Utility']];
   const kindOf = (step) => (step.kind === 'place' || step.kind === 'upgrade' || step.kind === 'target' ? step.kind : 'utility');
@@ -413,6 +421,15 @@
     const mbClear = button('Clear', 'x', 'btn tiny quiet', () => clearSelection(true));
     multibar.append(multiCount, mbUp, mbDown, mbDup, mbDel, mbClear);
 
+    // Issues only: the steps of towers that are not placed anywhere go in one click (and one undo).
+    const looseBar = el('div', 'sl-loose');
+    looseBar.hidden = true;
+    const looseBtn = button('', 'trash', 'btn tiny danger sl-loose-btn', () => actRemoveLoose());
+    const looseLabel = el('span', 'sl-label');
+    looseBtn.appendChild(looseLabel);
+    const looseText = el('span', 'sl-loose-text', 'These steps name a tower that is never placed.');
+    looseBar.append(looseText, looseBtn);
+
     const pickBanner = attrs(el('div', 'sl-pick', 'Click the map to set the point.'), { role: 'status' });
     pickBanner.hidden = true;
 
@@ -425,7 +442,7 @@
     const drop = attrs(el('div', 'sl-drop'), { 'aria-hidden': 'true' });
     drop.hidden = true;
     scroll.append(grid, empty, drop);
-    rootEl.append(toolbar, multibar, pickBanner, help, scroll);
+    rootEl.append(toolbar, multibar, looseBar, pickBanner, help, scroll);
 
     let menuEl = null;
     S.menuOpen = false;
@@ -525,19 +542,21 @@
       if (before === undefined) return;
       emit({ type: 'move', lines: linesOf(selectedSteps()), before });
     }
-    function actDelete() {
-      const steps = selectedSteps();
+    // cascade: false deletes just these steps, whatever uses them (the tower of a placement is not asked about).
+    // land: false leaves nothing selected afterwards instead of the step that took the place (a delete that came from the map).
+    function actDelete(steps = selectedSteps(), { cascade = true, land = true } = {}) {
       if (!steps.length) return undefined;
       const { text, model } = S;
-      const index = S.order.findIndex((r) => r.key === steps[0].key);
+      const index = land ? S.order.findIndex((r) => r.key === steps[0].key) : -1;
       const picked = linesOf(steps);
+      if (!cascade && text !== null && opts.mayRemove && !opts.mayRemove(text, { type: 'remove', lines: picked })) return undefined;
       const towers = [];
       const others = new Set();
       // The lines that are not understood and go too name nobody afterwards.
       const raws = steps.filter((s) => s.kind === 'raw').flatMap((s) => s.lines);
       const without = text === null ? null : text.split('\n').map((l, i) => (raws.includes(i + 1) ? l.replace(/[^\r]+/, '') : l)).join('\n');
       for (const s of steps) {
-        if (s.kind !== 'place') continue;
+        if (!cascade || s.kind !== 'place') continue;
         const id = towerRef(s, formOf(s.command));
         // The same refusal whether the tower goes alone or with other steps.
         if (id && without !== null && opts.mayRemove && !opts.mayRemove(without, { type: 'removeTower', id, line: s.lines[0] })) return undefined;
@@ -548,7 +567,9 @@
       }
       // Always one operation, so one undo brings all of it back.
       const finish = () => {
-        S.afterDelete = { index };
+        // The key of a row that goes is the key of the row that takes its place: it must not stay selected.
+        if (index < 0) clearSelection(false);
+        S.afterDelete = index < 0 ? null : { index };
         const [tower] = towers;
         if (towers.length === 1 && picked.every((n) => tower.lines.includes(n))) emit({ type: 'removeTower', id: tower.id, line: tower.line }, text);
         else emit({ type: 'remove', lines: [...picked, ...others].sort((a, b) => a - b) }, text);
@@ -567,6 +588,50 @@
         if (isPainted(text, model)) finish();
         else setStatus('The steps changed meanwhile, so nothing was deleted. Try again.');
       });
+    }
+    function actRemoveLoose() {
+      const lines = looseLines(S.steps);
+      if (!S.model || !lines.length) return;
+      const op = { type: 'remove', lines };
+      if (S.text !== null && opts.mayRemove && !opts.mayRemove(S.text, op)) return;
+      // Rows are keyed by line number: what stays selected would name whichever step slides into its line.
+      clearSelection(false);
+      emit(op);
+    }
+    const stepAtLine = (line) => S.steps.find((s) => s.lines.includes(Number(line))) || null;
+    // From the map: the step written at `line` goes alone, wherever the filters have the row.
+    function deleteStep(line) {
+      const step = stepAtLine(line);
+      if (!step || !S.model) return false;
+      actDelete([step], { cascade: false, land: false });
+      return true;
+    }
+    // From the map: the tower placed at `line` with every step of its life, as one operation (one undo).
+    function deleteTower(line) {
+      const place = stepAtLine(line);
+      const id = place && place.kind === 'place' ? towerRef(place, formOf(place.command)) : '';
+      if (!id || !S.model) return false;
+      const op = { type: 'removeTower', id, line: place.lines[0], earlier: true };
+      if (S.text !== null && opts.mayRemove && !opts.mayRemove(S.text, op)) return false;
+      // As a delete from the map: nothing is selected afterwards, so a Delete in the list cannot take an unrelated step.
+      clearSelection(false);
+      emit(op);
+      return true;
+    }
+    // From the map: a step of `command` after `after` with these arguments. A step that needs a point asks for it first.
+    function addStep(command, o = {}) {
+      const form = formOf(command);
+      if (!S.model || !form) return false;
+      const args = { ...(o.args || {}) };
+      const place = o.after === undefined || o.after === null ? {} : { after: o.after };
+      const pointField = (form.fields || []).find((f) => f.type === 'point');
+      if (pointField) {
+        if (!opts.onPickPoint) return false;
+        opts.onPickPoint({ command: form.command, field: pointField.name, step: null, ...place, args, ...(o.only ? { only: o.only } : {}) });
+        return true;
+      }
+      emit({ type: 'insert', ...place, command: form.command, args: { ...(form.defaults || {}), ...args } });
+      return true;
     }
     // quiet: the line only repeats what the chips and Issues say, so it is not shown (the text stays for the tests and for later).
     function setStatus(text, quiet) {
@@ -866,12 +931,14 @@
       rec.glyph.replaceChildren(icon(KIND_ICON[step.kind] || 'dot'));
       rec.glyph.hidden = !!view.portrait;
       const issues = step.issues || [];
-      const worst = issues.find((i) => i.level === 'error') || issues[0];
+      // An error first, then a warning; a note (level info, such as the Re-enforcements a strategy needs) is the last to show.
+      const worst = issues.find((i) => i.level === 'error') || issues.find((i) => i.level === 'warn') || issues[0];
       rec.issue.hidden = !worst;
       rec.issue.replaceChildren();
       if (worst) {
-        rec.issue.className = `sl-issue ${worst.level === 'error' ? 'is-error' : 'is-warn'}`;
-        rec.issue.append(icon(worst.level === 'error' ? 'error' : 'warn'), el('span', 'sl-issue-text', issues.length > 1 ? `${worst.message} (+${issues.length - 1} more)` : worst.message));
+        const look = worst.level === 'error' ? 'error' : worst.level === 'info' ? 'info' : 'warn';
+        rec.issue.className = `sl-issue is-${look}`;
+        rec.issue.append(icon(look), el('span', 'sl-issue-text', issues.length > 1 ? `${worst.message} (+${issues.length - 1} more)` : worst.message));
         rec.issue.setAttribute('title', issues.map((i) => i.message).join('\n'));
       }
       if (worst && issues.some((i) => i.code === 'in_no_build_zone')) rec.issue.setAttribute('data-link', 'map');
@@ -1170,13 +1237,13 @@
           total += 1;
           kinds[kindOf(step)] += 1;
         }
-        if (step.issues && step.issues.length) issueCount += 1;
+        if (hasIssue(step)) issueCount += 1;
         const view = viewOf(step, numbered ? n : 0);
         if (on) {
           if (!numbered) continue;
           if (S.filters.tower && view.tid !== S.filters.tower) continue;
           if (S.filters.kind && kindOf(step) !== S.filters.kind) continue;
-          if (S.filters.issues && !(step.issues && step.issues.length)) continue;
+          if (S.filters.issues && !hasIssue(step)) continue;
           if (q && ![view.d.verb, view.d.subject, view.d.detail, step.comment, step.text].join(' ').toLowerCase().includes(q)) continue;
         }
         items.push({ step, view });
@@ -1249,6 +1316,14 @@
       addBtn.disabled = !model;
       issuesCount.textContent = String(issueCount);
       issuesBtn.setAttribute('aria-pressed', S.filters.issues ? 'true' : 'false');
+      // Only when Issues is the whole view: with another filter on, what it removes would not be what is shown.
+      const loose = S.filters.issues && !S.filters.tower && !S.filters.text && !S.filters.kind ? S.steps.filter(isLoose).length : 0;
+      looseBar.hidden = loose === 0;
+      if (loose) {
+        looseLabel.textContent = `Remove ${plural(loose, 'loose step')}`;
+        looseText.textContent = loose === 1 ? '1 step names a tower that is never placed.' : `${loose} steps name a tower that is never placed.`;
+      }
+      else if (active && looseBar.contains(active)) issuesBtn.focus();
       for (const b of kindChips) {
         const value = b.dataset.kind;
         const count = value === '' ? total : kinds[value];
@@ -1645,6 +1720,12 @@
       if (first) first.focus();
       else if (inside || wantField) rec.el.focus({ preventScroll: true });
     }
+    // The keyboard goes to the list when what had it is gone: the row that has the tab stop, else the first, else Add step.
+    function focusList() {
+      const rec = S.order.find((r) => r.tab) || S.order[0];
+      if (rec) rec.el.focus({ preventScroll: true });
+      else addBtn.focus();
+    }
     const selectedLines = () => linesOf(selectedSteps());
     // Carries the selection to the rows that own these lines: no echo, and an open or closed form stays as it was.
     function selectLines(lines, o) {
@@ -1692,7 +1773,7 @@
 
     const fields = () => S.order.flatMap((r) => [...(r.inline ? [r.inline.binder] : []), ...(r.detail ? r.detail.binders : [])]);
     render(null);
-    return { render, select, selectLines, selectedLines, restore, setPicking, focusLine, openAdd: openMenu, setReplay, reveal, destroy, ...draftsOf(fields) };
+    return { render, select, selectLines, selectedLines, restore, setPicking, focusLine, focusList, openAdd: openMenu, deleteStep, deleteTower, addStep, setReplay, reveal, destroy, ...draftsOf(fields) };
   }
 
   // ---------- settings form ----------
@@ -1970,12 +2051,19 @@
       w.appendChild(msg);
       groupFor(sectionOf(d)).appendChild(w);
     }
+    // What the strategy needs in towers alive at once (it depends on the loadout, the steps and the modifiers): under the match settings.
+    const need = el('p', 'sl-hint sl-tower-need');
+    need.dataset.role = 'tower-need';
+    need.hidden = true;
+    groupFor('Match').appendChild(need);
     ['Match', 'Switches', 'Start movement'].forEach((name) => { if (sections.has(name)) rootEl.appendChild(sections.get(name)); });
 
     return {
       render(next) {
         model = next || null;
         rootEl.classList.toggle('is-empty', !model);
+        need.textContent = model && model.towerStats ? model.towerStats.text || '' : '';
+        need.hidden = !need.textContent;
         syncs.forEach((fn) => fn());
       },
       // A change was not applied: the controls go back to the model (what is still being typed stays).
@@ -1993,5 +2081,5 @@
     };
   }
 
-  return Object.freeze({ create, createSettings, parseWhole });
+  return Object.freeze({ create, createSettings, parseWhole, looseLines });
 });

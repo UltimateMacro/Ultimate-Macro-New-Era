@@ -154,10 +154,14 @@ StrategyMetadataAbilitiesJson() {
         aliases := ""
         for alias in entry.aliases
             aliases .= (aliases = "" ? "" : ",") StrategyMetadataJsonQuote(alias)
+        towerAliases := ""
+        for alias in entry.towerAliases
+            towerAliases .= (towerAliases = "" ? "" : ",") StrategyMetadataJsonQuote(alias)
         items .= (items = "" ? "" : ",") "{"
             . '"id":' StrategyMetadataJsonQuote(entry.id) ','
             . '"label":' StrategyMetadataJsonQuote(entry.label) ','
             . '"tower":' StrategyMetadataJsonQuote(entry.tower) ','
+            . '"towerAliases":[' towerAliases '],'
             . '"aliases":[' aliases '],'
             . '"minLevel":' entry.minLevel ','
             . '"path":' entry.path ','

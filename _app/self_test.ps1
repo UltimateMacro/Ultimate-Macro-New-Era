@@ -133,16 +133,19 @@ $required = @(
   'lib\SandboxMaps.ahk', 'lib\SandboxTour.ahk', '..\lib\OCR.ahk', 'tests\sandbox_maps.test.ahk', 'tests\sandbox_tour.test.ahk',
   'ui\map-tour.js', 'ui\map-tour.css', 'tests\map_tour.test.js',
   'lib\SandboxProbe.ahk', 'ui\zone-probe.js', 'tests\sandbox_probe.test.ahk', 'tests\zone_probe.test.js',
-  '..\lib\AbilityCatalog.ahk', '..\lib\AbilityActions.ahk', 'lib\AbilityKeys.ahk', 'lib\ReplayAbility.ahk',
+  '..\lib\AbilityCatalog.ahk', '..\lib\AbilityActions.ahk', 'lib\AbilityKeys.ahk', 'lib\RecordingKeys.ahk', 'lib\ReplayAbility.ahk',
+  'ui\shortcuts.js', 'ui\shortcuts.css', 'tests\shortcuts.test.js', 'tests\ui_shortcuts.test.js', 'tests\recording_keys.test.ahk',
   'ui\step-model.js', 'ui\step-list.js', 'ui\step-list.css', 'ui\ability-keys.js', 'ui\ability-keys.css', 'ui\edit-session.js',
   'tests\step_model.test.js', 'tests\step_list.test.js', 'tests\edit_session.test.js',
   'tests\ui_steps.test.js', 'tests\ui_open_contract.test.js', 'tests\ui_late_answers.test.js', 'tests\ui_save_contract.test.js', 'tests\ui_keys_focus.test.js',
   'tests\replay_reasons.test.js', 'tests\ui_visual_details.test.js',
+  'tests\tower_steps.test.js', 'tests\ui_map_keys.test.js', 'tests\tower_limits.test.js', 'tests\ui_tower_limits.test.js',
   'tests\ability_keys.test.js', 'tests\ability_keys.test.ahk', 'tests\ability_keys.test.ps1',
   'tests\replay_ability.test.ahk', 'tests\replay_ability_dump.ahk', 'tests\replay_ability_contract.test.ps1', 'tests\replay_ability_handler.test.ps1', 'tests\replay_runner_safety.test.ps1',
   'tests\capture_roblox.test.ps1', 'tests\support\replay_host_probe.ahk',
   'tests\host_behavior.test.ps1', 'tests\support\host_behavior_cases.ahk',
   'tests\command_compat_macro.test.ps1', 'tests\support\command_compat_cases.txt',
+  'tests\suite_version.test.ps1',
   '..\Resources\swat_van_icon.png'
 )
 foreach ($rel in $required) { Test-RequiredFile $rel }
@@ -163,7 +166,7 @@ foreach ($name in @('macro_camera', 'macro_camera_coords', 'macro_camera_state',
   Test-AhkSyntax "tests\$name.test.ahk"
   Test-AhkScript "tests\$name.test.ahk" "Camera module: $name"
 }
-foreach ($name in @('host_support', 'theme_macrotheme', 'build_zones_library', 'ability_keys', 'replay_ability', 'command_compat')) {
+foreach ($name in @('host_support', 'theme_macrotheme', 'build_zones_library', 'ability_keys', 'recording_keys', 'replay_ability', 'command_compat')) {
   Test-AhkSyntax "tests\$name.test.ahk"
   Test-AhkScript "tests\$name.test.ahk" "Host/theme module: $name"
 }
@@ -172,7 +175,7 @@ foreach ($name in @('sandbox_tour', 'sandbox_probe')) {
   Test-AhkSyntax "tests\$name.test.ahk"
   Test-AhkScript "tests\$name.test.ahk" "Sandbox maps module: $name"
 }
-foreach ($name in @('camera_wiring', 'capture_roblox', 'host_behavior', 'command_compat_macro')) { Test-PowerShellSyntax "tests\$name.test.ps1" }
+foreach ($name in @('camera_wiring', 'capture_roblox', 'host_behavior', 'command_compat_macro', 'suite_version')) { Test-PowerShellSyntax "tests\$name.test.ps1" }
 
 $htmlPath = Join-Path $Root 'ui\index.html'
 $jsPath = Join-Path $Root 'ui\app.js'
@@ -198,7 +201,7 @@ $node = Get-Command node.exe -ErrorAction SilentlyContinue
 if (!$node) { $node = Get-Command node -ErrorAction SilentlyContinue }
 $deno = Get-Command deno.exe -ErrorAction SilentlyContinue
 if (!$deno) { $deno = Get-Command deno -ErrorAction SilentlyContinue }
-# The slow ones (edit_session, ui_steps, ui_open_contract, ui_late_answers, ui_save_contract, ui_keys_focus: more than a minute together)
+# The slow ones (edit_session, ui_steps, ui_open_contract, ui_late_answers, ui_save_contract, ui_keys_focus, ui_map_keys, ui_tower_limits: more than a minute together)
 # are only required above: run_editor.ps1 waits for this script before it opens the Lab, and ..\tests\strategy_lab.test.ps1 runs them all.
 $jsTests = @(
   'tests\strategy_metadata.test.js',
@@ -224,7 +227,11 @@ $jsTests = @(
   'tests\command_compat.test.js',
   'tests\step_model.test.js',
   'tests\step_list.test.js',
+  'tests\tower_steps.test.js',
+  'tests\tower_limits.test.js',
   'tests\ability_keys.test.js',
+  'tests\shortcuts.test.js',
+  'tests\ui_shortcuts.test.js',
   'tests\replay_reasons.test.js',
   'tests\ui_visual_details.test.js'
 )
@@ -279,6 +286,11 @@ try {
   Pass 'Shared spatial runtime integration contract'
 }
 catch { Fail "Shared spatial runtime integration contract :: $($_.Exception.Message)" }
+try {
+  & (Join-Path $Root 'tests\suite_version.test.ps1') -Root (Split-Path -Parent $Root) 2>&1 | Out-Null
+  Pass 'Developer test suite version marker'
+}
+catch { Fail "Developer test suite version marker :: $($_.Exception.Message)" }
 
 $mainPath = Join-Path (Split-Path -Parent $Root) 'Main.ahk'
 $mainText = if (Test-Path -LiteralPath $mainPath) { [IO.File]::ReadAllText($mainPath) } else { '' }

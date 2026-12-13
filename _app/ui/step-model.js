@@ -17,7 +17,16 @@
   const TARGETS = ['First Enemy', 'Last Enemy', 'Strongest', 'Weakest', 'Closest', 'Farthest', 'Random'];
   const DJ_TRACKS = ['Purple', 'Red', 'Green'];
   const TIMESCALES = ['0x', '0.5x', '1x', '1.5x', '2x'];
+  const ACTIVATE_SPEEDS = ['1.5x', '2x'];
   const MODIFIERS = ['Broke', 'Exploding', 'Flying', 'Fog', 'Glass', 'Healthy', 'Hidden', 'Inflation', 'Jailed', 'Limitation', 'Committed', 'Quarantine', 'Speedy'];
+  // How many towers a player can have alive at once, in total (Tower Defense Simulator, solo): `base`, or `baseLimitation` when
+  // the strategy has the Limitation modifier, plus 1 per level of the Re-enforcements skill (0 to `skillLevels`). The skill does
+  // not change the limit of each tower type (placementLimit in data/towers.ini).
+  // From the user's game knowledge, 2026-12-10, to verify in game; keep in step with the macro's constants (lib/TowerLimits.ahk).
+  // baseConfirmed: false while the base totals are not confirmed in the game (a bundled strategy places 30 towers with Limitation
+  // and needs no skill tree, so the real base may be 30). Unconfirmed, the texts say so and going over is only an info line;
+  // set it to true once seen in the game to get the original texts and the warning. parse(text, { towerBaseConfirmed }) overrides it.
+  const TOWER_LIMITS = Object.freeze({ base: 40, baseLimitation: 20, skillLevels: 10, baseConfirmed: false });
   const DIFFICULTIES = ['Easy', 'Casual', 'Intermediate', 'Molten', 'Fallen', 'Frost', 'Hardcore', 'Voidcore', 'Pizza Party', 'Badlands II', 'Polluted Wasteland II'];
 
   // ---------------------------------------------------------------- small helpers
@@ -36,6 +45,7 @@
   const rule = (command, source, names, replay, rawSource) => RULES.push({ command, source, re: new RegExp(source, 'id'), names, replay, raw: rawSource ? new RegExp(rawSource, 'i') : null });
   rule('Timescale', '^Timescale\\s*=\\s*(.+)$', ['value'], false);
   rule('Timescale', '^(?:Set)?Timescale\\s*\\(\\s*(.+?)\\s*\\)$', ['value'], false);
+  rule('ActivateTimescale', '^ActivateTimescale\\s*\\(\\s*(.+?)\\s*\\)$', ['value'], false);
   rule('PursuitPatrol', '^PursuitPatrol\\s*\\(\\s*([^,]+?)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\)$', ['id', 'x', 'y'], true);
   rule('EnforcerReposition', '^EnforcerReposition\\s*\\(\\s*([^,]+?)\\s*,\\s*([^,]+?)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\)$', ['id', 'towerId', 'x', 'y'], true);
   rule('ActivateEnforcerVan', '^ActivateEnforcerVan\\s*\\(\\s*(\\d*)\\s*\\)$', ['wait'], true);
@@ -194,6 +204,10 @@
   form('ToggleAutoskip', 'autoskip', 'Match', 'Toggle auto skip', 'Presses the auto skip toggle.', [], {}, () => 'ToggleAutoskip()');
   form('Timescale', 'timescale', 'Match', 'Game speed', 'Sets the game speed (needs a timescale ticket).',
     [T('value', 'Speed', 'choice', { choices: TIMESCALES })], { value: '2x' }, (a) => `Timescale=${a.value}`);
+  // Spends the timescale ticket at this step (lib\Timescale.ahk). Only 1.5x and 2x: a ticket cannot be activated at another speed.
+  form('ActivateTimescale', 'activatetimescale', 'Match', 'Activate x2',
+    'Spends a timescale ticket at this step and goes to this speed, only if Timescale is on in the macro. Without this step the ticket is spent at the start of the match.',
+    [T('value', 'Speed', 'choice', { choices: ACTIVATE_SPEEDS })], { value: '2x' }, (a) => `ActivateTimescale(${a.value})`);
   form('Sleep', 'wait', 'Match', 'Wait', 'Waits before the next step.', [T('ms', 'Time (ms)', 'ms', { min: 0 })], { ms: 1000 }, (a) => `Sleep(${nameOfInt(a.ms)})`);
   form('Click', 'click', 'Input', 'Click', 'Clicks a point of the 1920x1009 base screen.',
     [T('point', 'Position', 'point'), T('button', 'Button', 'choice', { choices: ['Left', 'Right'] })], { button: 'Left', x: 960, y: 540 },
@@ -465,7 +479,7 @@
       }
       if (cls.command === 'Click' && args.button === undefined) args.button = 'Left';
       if (['ActivateEnforcerVan', 'ActivateRaiseTheDead', 'CloneTower'].includes(cls.command) && args.wait === undefined) args.wait = null;
-      if (cls.command === 'Timescale') args.value = String(args.value).replace(/^["' \t]+|["' \t]+$/g, '');
+      if (cls.command === 'Timescale' || cls.command === 'ActivateTimescale') args.value = String(args.value).replace(/^["' \t]+|["' \t]+$/g, '');
       out.args = args;
     }
     // The comment that ends the line (for a commented-out command that runs, the command itself is in the comment)
@@ -641,9 +655,77 @@
   };
 
   // ---------------------------------------------------------------- model
+  // The type of a tower for the limit of the game: its name without the golden mark, in lower case.
+  const towerTypeKey = (name) => lc(trim(trim(String(name ?? '')).replace(/^G\s+(?=\S)/i, '')));
+
+  // The modifier names that mean Limitation, the way the macro reads them (IsLimitationModifier in lib/TowerLimits.ahk): lower
+  // case and trimmed, at least 3 letters, and "limitation" starts with it ("Lim", "LIMIT" yes; "Li", "Limx" no).
+  const isLimitation = (item) => {
+    const n = lc(trim(item));
+    return n.length >= 3 && 'limitation'.startsWith(n);
+  };
+  const hasLimitation = (value) => (Array.isArray(value) ? value : String(value ?? '').split(',')).some(isLimitation);
+
+  // Towers alive, the way the macro counts them (Main.ahk SpawnTower/SellTower): every Place is one more alive tower and tracks its
+  // ID (a repeated ID overwrites the tracked entry: the game has two towers, the macro follows one); a Sell of a tracked ID frees
+  // one (of the type that was tracked) and untracks it; a Sell of an untracked ID frees nothing. `types` has no prototype: its
+  // keys are tower names, which come from files.
+  function towerTally(limitOf) {
+    const tracked = new Map();
+    const types = Object.create(null);
+    const tally = {
+      alive: 0,
+      types,
+      has: (id) => tracked.has(id),
+      add(id, name) {
+        const key = towerTypeKey(name);
+        tracked.set(id, key);
+        tally.alive += 1;
+        if (!key) return null;
+        const t = types[key] || (types[key] = { name: trim(trim(String(name)).replace(/^G\s+(?=\S)/i, '')), count: 0, limit: limitOf(name) });
+        t.count += 1;
+        return t;
+      },
+      remove(id) {
+        if (!tracked.has(id)) return false;
+        const key = tracked.get(id);
+        tracked.delete(id);
+        tally.alive -= 1;
+        if (key) types[key].count -= 1;
+        return true;
+      },
+    };
+    return tally;
+  }
+
+  // What is alive right after the step at `line` (steps are the ones of parse, with their towerName): { total, types }, the same
+  // counts parse makes for the whole strategy. Without a line, at the end.
+  function towerCountsAt(steps, line, limitOf) {
+    const tally = towerTally(typeof limitOf === 'function' ? limitOf : () => null);
+    for (const s of steps || []) {
+      if (line !== undefined && line !== null && s.lines[0] > line) break;
+      if (s.kind === 'place') tally.add(s.args.id, s.towerName || '');
+      else if (s.kind === 'sell') tally.remove(s.args.id);
+    }
+    return { total: tally.alive, types: tally.types };
+  }
+
+  // What the strategy needs in towers alive at once: the text the settings panel shows.
+  function towerSummary(stats) {
+    if (!stats || !stats.peak) return '';
+    const head = `Towers: up to ${stats.peak} at once`;
+    const sure = stats.baseConfirmed ? '' : ' (to confirm)';
+    if (stats.overMax) {
+      if (stats.baseConfirmed) return `${head} \u00b7 more than the game allows even with Re-enforcements ${TOWER_LIMITS.skillLevels}`;
+      return `${head} \u00b7 more than ${stats.base}${stats.limitation ? ' with Limitation' : ''} plus Re-enforcements ${TOWER_LIMITS.skillLevels}${sure}`;
+    }
+    return stats.skill ? `${head} \u00b7 needs Re-enforcements ${stats.skill}${sure}` : head;
+  }
+
   function towerNameFor(doc, ctx, id, slot) {
+    ctx = ctx || {};
     const entry = slot >= 1 ? doc.loadout[slot - 1] : '';
-    if (entry) return entry.replace(/^G\s+(?=\S)/, '');
+    if (entry) return entry.replace(/^G\s+(?=\S)/i, '');
     const viaCtx = typeof ctx.towerNameOf === 'function' ? ctx.towerNameOf(id) : '';
     if (viaCtx) return String(viaCtx);
     const known = (ctx.knownTowers || []).filter((k) => lc(id).startsWith(lc(k).replace(/\s+/g, ''))).sort((a, b) => b.length - a.length)[0];
@@ -660,6 +742,21 @@
     const placed = new Map();
     const towers = [];
     const add = (s, code, level, message) => s.issues.push({ code, level, message });
+    // Towers alive at once, in step order: Place adds one, Sell frees it (see towerTally). A line the Lab does not understand and
+    // the clones of an ability are not Place steps, so they are not counted.
+    const limitation = hasLimitation(doc.settings.modifiers ? doc.settings.modifiers.value : '');
+    const base = limitation ? TOWER_LIMITS.baseLimitation : TOWER_LIMITS.base;
+    const limitOf = (name) => {
+      const n = typeof ctx.placementLimitOf === 'function' ? Number(ctx.placementLimitOf(name)) : NaN;
+      return Number.isInteger(n) && n > 0 ? n : null;
+    };
+    const tally = towerTally(limitOf);
+    let peak = 0;
+    let peakStep = null;
+    // ActivateTimescale: the first valid step spends the ticket; Timescale= steps before it find no ticket and are skipped.
+    const validActivate = (s) => s.kind === 'activatetimescale' && ACTIVATE_SPEEDS.some((t) => t === lc(s.args.value) || t.replace(/x$/, '') === lc(s.args.value));
+    const firstActivate = doc.steps.filter(validActivate).reduce((least, s) => (least === 0 || s.lines[0] < least ? s.lines[0] : least), 0);
+    let activated = false;
     for (const s of doc.steps) {
       if (s.kind === 'place') {
         const id = s.args.id;
@@ -673,6 +770,12 @@
         const rec = { id, slot, name, line: s.lines[0], soldLine: 0, level: 0 };
         placed.set(id, rec);
         towers.push(rec);
+        const t = tally.add(id, name);
+        if (tally.alive > peak) {
+          peak = tally.alive;
+          peakStep = s;
+        }
+        if (t && t.limit !== null && t.count > t.limit) add(s, 'over_type_limit', 'warn', `${t.name}: ${t.count} at once here (the game allows ${t.limit}).`);
         continue;
       }
       if (s.kind === 'dj') {
@@ -693,6 +796,13 @@
       }
       if (main) s.towerName = main.name;
       if (s.kind === 'target' && !TARGETS.some((t) => lc(t) === lc(s.args.target))) add(s, 'invalid_value', 'error', `Unknown target "${s.args.target}" (one of: ${TARGETS.join(', ')})`);
+      if (s.kind === 'activatetimescale') {
+        const speed = lc(s.args.value);
+        if (!ACTIVATE_SPEEDS.some((t) => t === speed || t.replace(/x$/, '') === speed)) add(s, 'invalid_value', 'warn', `ActivateTimescale takes 1.5x or 2x, not "${s.args.value}"`);
+        else if (activated) add(s, 'second_activate_timescale', 'warn', 'This step only changes the speed, if the ticket is active by now (the first Activate x2 spent it)');
+        else activated = true;
+      }
+      if (s.kind === 'timescale' && firstActivate > 0 && s.lines[0] < firstActivate) add(s, 'timescale_before_activate', 'warn', 'The macro skips this step: the ticket is only activated later, at ActivateTimescale');
       if (s.kind === 'timescale' && !TIMESCALES.some((t) => t === lc(s.args.value) || t.replace(/x$/, '') === lc(s.args.value))) add(s, 'invalid_value', 'warn', `Unknown speed "${s.args.value}"`);
       if (s.kind === 'upgrade') {
         const rec = main && !main.soldLine ? main : null;
@@ -706,7 +816,11 @@
           if (typeof max === 'number' && rec.level > max) add(s, 'over_max_level', 'warn', `${rec.name} maxes out at level ${max}`);
         }
       }
-      if (s.kind === 'sell' && main && !main.soldLine) main.soldLine = s.lines[0];
+      if (s.kind === 'sell' && main) {
+        // an ID placed twice is two towers but the macro tracks one: the first Sell frees it (see towerTally)
+        tally.remove(refs[0]);
+        if (!main.soldLine) main.soldLine = s.lines[0];
+      }
       if (s.command === 'UseAbility') {
         const entry = abilityCatalog ? findAbility(abilityCatalog, s.args.ability) : null;
         // a line the macro already ignores carries its own issue; do not say the same twice
@@ -720,6 +834,22 @@
         }
       }
     }
+    // The total: the strategy needs the Re-enforcements level that covers its peak, and more than the base plus level 10 is not possible.
+    const skill = Math.max(0, peak - base);
+    const overMax = peak > base + TOWER_LIMITS.skillLevels;
+    const baseConfirmed = typeof ctx.towerBaseConfirmed === 'boolean' ? ctx.towerBaseConfirmed : TOWER_LIMITS.baseConfirmed;
+    const unsure = baseConfirmed ? '.' : ' (the base is not confirmed in the game yet).';
+    if (overMax) {
+      if (baseConfirmed) add(peakStep, 'over_total_limit', 'warn', `Up to ${peak} towers at once here: more than the game allows even with Re-enforcements ${TOWER_LIMITS.skillLevels} (the limit is ${base + TOWER_LIMITS.skillLevels}).`);
+      else add(peakStep, 'over_total_limit', 'info', `Up to ${peak} towers at once here: more than ${base}${limitation ? ' with Limitation' : ''} plus Re-enforcements ${TOWER_LIMITS.skillLevels}${unsure}`);
+    } else if (skill) {
+      const rule = limitation
+        ? `the limit is ${TOWER_LIMITS.baseLimitation} with Limitation (${TOWER_LIMITS.base} without)`
+        : `the limit is ${TOWER_LIMITS.base} (${TOWER_LIMITS.baseLimitation} with Limitation)`;
+      add(peakStep, 'needs_reenforcements', 'info', `Needs Re-enforcements ${skill}: up to ${peak} towers at once here; ${rule} plus 1 per Re-enforcements level${unsure}`);
+    }
+    const towerStats = { total: tally.alive, peak, peakLine: peakStep ? peakStep.lines[0] : 0, base, limitation, skill, overMax, baseConfirmed, types: tally.types, text: '' };
+    towerStats.text = towerSummary(towerStats);
     for (const t of towers) t.sold = Boolean(t.soldLine);
     const publicTowers = towers.map((t) => ({ id: t.id, slot: t.slot, name: t.name, line: t.line, sold: t.sold }));
     const publicSteps = doc.steps.map((s) => {
@@ -737,7 +867,7 @@
       if (s.meta) out.meta = s.meta;
       return out;
     });
-    return { newline: doc.nl, steps: publicSteps, towers: publicTowers, settings: doc.settings, loadout: doc.loadout };
+    return { newline: doc.nl, steps: publicSteps, towers: publicTowers, settings: doc.settings, loadout: doc.loadout, towerStats };
   }
 
   // ---------------------------------------------------------------- describe
@@ -779,6 +909,8 @@
         return { verb: 'Click', subject: '', detail: `${at(a)}${a.button === 'Right' ? ' (right button)' : ''}` };
       case 'commander':
         return { verb: 'Enable', subject: 'Commander', detail: '' };
+      case 'activatetimescale':
+        return { verb: 'Activate', subject: 'Timescale', detail: a.value || '' };
       case 'timescale':
         return { verb: 'Speed', subject: '', detail: a.value || '' };
       case 'separator':
@@ -909,18 +1041,35 @@
   const groupOf = (doc, lineNo) => doc.steps.find((s) => s.lines.includes(Number(lineNo))) || null;
 
   // One life of a tower: the placement at `line` and everything up to right before the next placement of the same ID.
-  function lifeOf(doc, id, line) {
+  // earlier: for the first placement of that ID the life starts at the top, so it takes the steps that used the ID before it too.
+  function lifeOf(doc, id, line, earlier) {
     const n = Number(line);
     const info = Number.isInteger(n) ? doc.infos.get(n - 1) : null;
     if (!info || info.kind !== 'place' || info.args.id !== id) return { error: `Line ${line} is not where ${id} is placed` };
     let end = doc.n;
+    let first = true;
     for (const [j, other] of doc.infos) {
-      if (j > n - 1 && other.kind === 'place' && other.args.id === id) {
+      if (other.kind !== 'place' || other.args.id !== id) continue;
+      if (j < n - 1) first = false;
+      else if (j > n - 1) {
         end = j;
         break;
       }
     }
-    return { start: n - 1, end };
+    return { start: earlier && first ? 0 : n - 1, end };
+  }
+
+  // The steps of a tower: its placements and every step that names it, inside `life` (everything when it is null), as line
+  // indexes; `raw` is the first line inside it that names the ID but is not understood (-1 when there is none).
+  function towerMembers(doc, id, life) {
+    const idx = [];
+    let raw = -1;
+    for (const [i, info] of doc.infos) {
+      if (life && (i < life.start || i >= life.end)) continue;
+      if ((info.kind === 'place' && info.args.id === id) || usesId(info, id)) idx.push(i);
+      else if (raw < 0 && info.kind === 'raw' && wordRe(id).test(doc.lines[i])) raw = i;
+    }
+    return { idx, raw };
   }
 
   const wordRe = (id) => new RegExp(`(^|[^A-Za-z0-9_])${String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9_])`);
@@ -943,7 +1092,7 @@
 
   // The text an automatic ID starts with: the tower name without the golden mark and without spaces.
   function idBase(towerName) {
-    const base = String(towerName || 'Tower').replace(/^G\s+(?=\S)/, '').replace(/\s+/g, '');
+    const base = String(towerName || 'Tower').replace(/^G\s+(?=\S)/i, '').replace(/\s+/g, '');
     return base === '' ? 'Tower' : base;
   }
 
@@ -1126,16 +1275,12 @@
       }
       case 'removeTower': {
         const id = String(op.id ?? '');
-        const idx = [];
         // With a line (the SpawnTower that was chosen) only that life of the tower goes: from there to right before the next
         // placement of the same ID. Without it, every placement and every use, as always.
-        const life = op.line === undefined || op.line === null ? null : lifeOf(doc, id, op.line);
+        const life = op.line === undefined || op.line === null ? null : lifeOf(doc, id, op.line, op.earlier === true);
         if (life && life.error) return fail(life.error);
-        for (const [i, info] of doc.infos) {
-          if (life && (i < life.start || i >= life.end)) continue;
-          if ((info.kind === 'place' && info.args.id === id) || usesId(info, id)) idx.push(i);
-          else if (info.kind === 'raw' && wordRe(id).test(doc.lines[i])) return fail(`Line ${i + 1} mentions ${id} but is not understood: fix it by hand first`);
-        }
+        const { idx, raw } = towerMembers(doc, id, life);
+        if (raw >= 0) return fail(`Line ${raw + 1} mentions ${id} but is not understood: fix it by hand first`);
         if (!idx.length) return fail(`There is no tower ${id}`);
         return removeIndexes(doc, text, idx);
       }
@@ -1175,6 +1320,28 @@
           copies.push(line);
         }
         return doInsert(doc, text, idx[idx.length - 1] + 1, copies);
+      }
+      case 'pasteTower': {
+        // A build taken by towerBuild, put down as a new tower at the end of the steps: one insertion, so one undo step.
+        const build = op.build;
+        if (!build || typeof build.place !== 'string' || !Array.isArray(build.upgrades) || build.upgrades.some((t) => typeof t !== 'string')) return fail('There is no copied tower to paste');
+        const pos = insertionIndex(doc, undefined);
+        if (pos.error) return fail(pos.error);
+        const placeInfo = readLine(build.place, null);
+        if (!placeInfo || placeInfo.kind !== 'place' || !placeInfo._form) return fail('The copied tower has no Place step');
+        const slot = op.slot === undefined || op.slot === null ? placeInfo.args.slot : op.slot;
+        const id = nextId(doc, towerNameFor(doc, doc.ctx, build.id, Number(slot)));
+        const placed = rewriteLine(build.place, placeInfo, { id, x: op.x, y: op.y, slot });
+        if (placed.error) return fail(placed.error);
+        const lines = [placed.line];
+        for (const t of build.upgrades) {
+          const info = readLine(t, null);
+          if (!info || info.kind !== 'upgrade' || !info._form || info.args.id !== build.id) return fail('The copied tower has a step that is not an upgrade of it');
+          const r = rewriteLine(t, info, { id });
+          if (r.error) return fail(r.error);
+          lines.push(r.line);
+        }
+        return doInsert(doc, text, pos.at, lines);
       }
       case 'move': {
         const idx = [];
@@ -1443,6 +1610,91 @@
     return out;
   }
 
+  // The lines that go with the tower placed at `line`: that placement and every step that names its ID, from there up to right
+  // before the next placement of the same ID; for the first placement of the ID also the steps written before it. Steps that
+  // carry no ID (UseAbility, a click) are not the tower's. [] when `line` is not a placement of `id`. This is what removeTower
+  // with `earlier` removes: both read the same towerMembers.
+  function towerLines(text, id, line) {
+    const doc = analyze(text, null);
+    const life = lifeOf(doc, String(id), line, true);
+    if (life.error) return [];
+    return towerMembers(doc, String(id), life).idx.map((i) => i + 1);
+  }
+
+  // The build of a tower, to copy it: the text of its placement and of every upgrade of that life, in their order, wherever
+  // they are among the steps of other towers. Targets, abilities, clones and sells are not part of it, and neither is an
+  // upgrade written after the tower's sell. sel.line is the selected step: a placement, or any step that names a tower (the
+  // placement it belongs to); without it, or for a step that names none, the last placement. { build } or { error }.
+  function towerBuild(text, sel, ctx) {
+    const doc = analyze(text, ctx || null);
+    const places = [];
+    for (const [i, info] of doc.infos) if (info.kind === 'place') places.push(i);
+    if (!places.length) return fail('No tower to copy.');
+    const n = sel && Number.isInteger(Number(sel.line)) ? Number(sel.line) : 0;
+    const chosen = n > 0 ? doc.infos.get(n - 1) : null;
+    let at = places[places.length - 1];
+    if (chosen && chosen.kind === 'place') at = n - 1;
+    else if (chosen) {
+      const named = refsOf(chosen)[0] ?? (chosen.kind === 'dj' ? 'DJ' : undefined);
+      if (named !== undefined) {
+        const mine = places.filter((i) => doc.infos.get(i).args.id === named);
+        if (!mine.length) return fail(`There is no Place step for ${named} to copy.`);
+        const before = mine.filter((i) => i < n - 1);
+        at = before.length ? before[before.length - 1] : mine[0];
+      }
+    }
+    const placeInfo = doc.infos.get(at);
+    const id = placeInfo.args.id;
+    const life = lifeOf(doc, id, at + 1, false);
+    if (life.error) return fail(life.error);
+    const { idx, raw } = towerMembers(doc, id, life);
+    if (raw >= 0) return fail(`Line ${raw + 1} mentions ${id} but is not understood: fix it by hand first`);
+    const sold = idx.find((i) => doc.infos.get(i).kind === 'sell');
+    const upgrades = idx.filter((i) => doc.infos.get(i).kind === 'upgrade' && (sold === undefined || i < sold));
+    const amountOf = (i) => {
+      const a = Number(doc.infos.get(i).args.amount);
+      return Number.isFinite(a) && a > 0 ? a : 1;
+    };
+    return {
+      build: {
+        id,
+        slot: Number(placeInfo.args.slot),
+        // The type of the tower, from the loadout of the strategy it was copied from: the slot number means nothing in another one.
+        name: towerNameFor(doc, doc.ctx || {}, id, Number(placeInfo.args.slot)),
+        // The loadout entry as written (golden mark included): a paste prefers the slot that says exactly this.
+        entry: String(doc.loadout[Number(placeInfo.args.slot) - 1] ?? '').trim(),
+        place: doc.lines[at],
+        upgrades: upgrades.map((i) => doc.lines[i]),
+        levels: upgrades.reduce((sum, i) => sum + amountOf(i), 0),
+      },
+    };
+  }
+
+  // The line after which a step for the tower placed at `line` goes: the last step of that life that names it before its sell,
+  // or the placement. Whatever is written after the sell is about a tower that is gone, so a new step goes before it.
+  // 0 when `line` is not a placement of `id`.
+  function towerTail(text, id, line) {
+    const doc = analyze(text, null);
+    const life = lifeOf(doc, String(id), line, false);
+    if (life.error) return 0;
+    let last = Number(line);
+    for (const [i, info] of doc.infos) {
+      if (i <= life.start || i >= life.end || !usesId(info, String(id))) continue;
+      if (info.kind === 'sell') break;
+      last = Math.max(last, i + 1);
+    }
+    return last;
+  }
+
+  // The abilities of the catalog that belong to a tower type ("G Minigunner" is the golden Minigunner;
+  // towerAliases are the other names the macro gives the same tower, e.g. "DJ" for "DJ Booth").
+  function abilitiesOfTower(catalog, towerName) {
+    const plain = (name) => String(name ?? '').trim().replace(/^G\s+(?=\S)/i, '').toLowerCase();
+    const want = plain(towerName);
+    if (!want || !Array.isArray(catalog)) return [];
+    return catalog.filter((a) => plain(a.tower) === want || (Array.isArray(a.towerAliases) && a.towerAliases.some((n) => plain(n) === want)));
+  }
+
   function nextTowerId(text, towerName) {
     return nextId(analyze(text, null), towerName);
   }
@@ -1453,12 +1705,20 @@
     TARGETS,
     DJ_TRACKS,
     MODIFIERS,
+    TOWER_LIMITS,
     DIFFICULTIES,
     parse,
+    towerTypeKey,
+    towerCountsAt,
+    towerSummary,
     describe,
     apply,
     registerForm,
     referencesTo,
+    towerLines,
+    towerTail,
+    towerBuild,
+    abilitiesOfTower,
     nextTowerId,
     splitModifiers,
     joinModifiers,

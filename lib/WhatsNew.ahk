@@ -3,6 +3,16 @@
 
 WhatsNewData() {
     return [
+        {heading: "New in 1.4.3", items: [
+            "Pause key (F6, in Settings): pauses the strategy in a match and resumes it at the same step. F2 still stops everything.",
+            "Paused time does not count toward the step time limits. At 0x speed the tower retries stop only at a safety limit (3x the usual one).",
+            "While recording, Ctrl+A writes a UseAbility step (use the ability in the game yourself).",
+            "Settings names the action that already uses a key, including F1, F2 and the pause key.",
+            "The Recording keys button in the Record tab shows every recording action with its key.",
+            "The Drop the Beat retry no longer holds up the strategy.",
+            "Recording keys only answer with Roblox in front: keys typed in another window are not recorded.",
+            "Before a match, if the strategy has many towers, the macro reads your Re-enforcements level in Skills (for now it only warns in the log).",
+            "ActivateTimescale(2x) step: spends the timescale ticket at that point of the strategy instead of at the start (new, not tested in the game yet)."]},
         {heading: "New in 1.3.3g", items: [
             "Global timescale support: waits that represent game time follow the live speed (0.5x, 1x, 1.5x or 2x) in every strategy.",
             "Retry waits after an on-screen notice check that the old notice is gone, so it is never read as the result of the next try.",

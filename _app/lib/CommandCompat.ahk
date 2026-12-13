@@ -64,6 +64,12 @@ CommandCompatBuild() {
         "The macro applies the timescale. Not applied in Sandbox: the replay never changes the game speed or spends tickets.",
         "timescale_not_applied_in_sandbox", ["Timescale(2)", "SetTimescale(3)"], ["Timescale()", "SetTimescale()"], true,
         "step", ["SetTimescale"])
+    ; lib\Timescale.ahk TimescaleParseActivate: spends a timescale ticket at this step (the macro, with Timescale on, does not do it at the start).
+    R("ActivateTimescale", "i)^ActivateTimescale\s*\(\s*(.+?)\s*\)$", true, false, "", "",
+        "ActivateTimescale(1.5x | 2x)",
+        "The macro spends a timescale ticket at this step and goes to the speed, only if Timescale is on in the macro. Not applied in Sandbox: the replay never changes the game speed or spends tickets.",
+        "timescale_not_applied_in_sandbox", ["ActivateTimescale(2x)", "activatetimescale ( 1.5 )"], ["ActivateTimescale()", "ActivateTimescale"], true,
+        "step")
     R("PursuitPatrol", "i)^PursuitPatrol\s*\(\s*([^,]+?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$", true, true, "metadata",
         "pursuit_patrol", "PursuitPatrol(towerID, x, y)",
         "Moves a Pursuit patrol area. The macro logs a malformed step instead of running it.", skip,

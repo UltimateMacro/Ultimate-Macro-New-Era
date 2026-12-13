@@ -22,6 +22,8 @@
   if (!StepList) throw new Error('step-list.js did not load.');
   const AbilityKeys = window.AbilityKeys;
   if (!AbilityKeys) throw new Error('ability-keys.js did not load.');
+  const Shortcuts = window.Shortcuts;
+  if (!Shortcuts) throw new Error('shortcuts.js did not load.');
   const EditSession = window.EditSession;
   if (!EditSession) throw new Error('edit-session.js did not load.');
 
@@ -88,6 +90,7 @@
     pickBar: $('pickBar'),
     pickTitle: $('pickTitle'),
     pickBody: $('pickBody'),
+    pickCount: $('pickCount'),
     pickFields: $('pickFields'),
     pickAddBtn: $('pickAddBtn'),
     pickCancelBtn: $('pickCancelBtn'),
@@ -117,6 +120,11 @@
     mapTourBtn: $('mapTourBtn'),
     mapTourModal: $('mapTourModal'),
     mapTourDialog: $('mapTourDialog'),
+    shortcutsBtn: $('shortcutsBtn'),
+    shortcutsModal: $('shortcutsModal'),
+    shortcutsDialog: $('shortcutsDialog'),
+    shortcutsBody: $('shortcutsBody'),
+    shortcutsCloseBtn: $('shortcutsCloseBtn'),
     metaClear: $('metaClear'),
     saveNotice: $('saveNotice'),
     saveNoticeTitle: $('saveNoticeTitle'),
@@ -721,10 +729,10 @@
   // With a dialog open, only the dialog has the keyboard. The calibration marks are made on the map: its dialog is hidden then.
   function syncBackdrop() {
     const asking = !els.confirmModal.hidden;
-    const covered = asking || !els.zonesModal.hidden || !els.mapTourModal.hidden || !els.calibrationModal.hidden;
+    const covered = asking || !els.zonesModal.hidden || !els.mapTourModal.hidden || !els.calibrationModal.hidden || !els.shortcutsModal.hidden;
     if (covered) closeMenus();
     for (const el of [els.titlebar, els.toolbar, els.workspace]) el.inert = covered;
-    for (const el of [els.zonesModal, els.mapTourModal, els.calibrationModal, els.calibrationMarkHud]) el.inert = asking;
+    for (const el of [els.zonesModal, els.mapTourModal, els.calibrationModal, els.shortcutsModal, els.calibrationMarkHud]) el.inert = asking;
   }
 
   function askConfirm({ title, body, confirmLabel = 'Confirm', danger = false }) {
@@ -3215,13 +3223,31 @@
     marker.setAttribute('aria-label', `${placement.towerName || `Slot ${placement.slot}`}, ${placement.x}, ${placement.y}`);
   }
 
-  // Keyboard on a marker: Enter or Space selects it, the arrows move it one pixel (Shift: ten) and Ctrl+Z undoes.
+  // The letters of a marker: the step each one adds for the tower.
+  const MARKER_STEPS = { u: 'UpgradeTower', t: 'ChangeTargets', a: 'UseAbility', c: 'CloneTower' };
+
+  // Keyboard on a marker: Enter or Space selects it, the arrows move it one pixel (Shift: ten), Delete removes its placement
+  // (Shift+Delete the tower with all its steps), U, T, A and C add an upgrade, a target change, an ability or a clone for it,
+  // and Ctrl+Z undoes. A click on a marker leaves the keyboard on it (markerPointerDown), so these work right after it.
   function markerKeydown(ev) {
     const index = Number(ev.currentTarget.dataset.index);
     if (!state.doc || !Number.isInteger(index) || state.calibration.marking) return;
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault();
       selectPlacement(index, false);
+      return;
+    }
+    const addCommand = Object.hasOwn(MARKER_STEPS, ev.key.toLowerCase()) ? MARKER_STEPS[ev.key.toLowerCase()] : '';
+    if (ev.key === 'Delete' || (!ev.shiftKey && addCommand)) {
+      // Never with Ctrl, Alt or Meta, and not behind a dialog, over Code, while a point is being chosen or in a field.
+      if (ev.ctrlKey || ev.altKey || ev.metaKey || (ev.key !== 'Delete' && ev.shiftKey)) return;
+      if (state.codeMode || state.pick || dialogOpen() || els.workspace.inert || isTyping(ev.target) || ev.target instanceof HTMLSelectElement) return;
+      ev.preventDefault();
+      // Held down it would go on with the next tower.
+      if (ev.repeat) return;
+      if (state.selectedIndex !== index) selectPlacement(index, false);
+      if (ev.key === 'Delete') deleteTowerOnMap(index, ev.shiftKey);
+      else addStepForTower(index, addCommand);
       return;
     }
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -3238,6 +3264,42 @@
     }
   }
 
+
+  // Delete: the placement goes alone (what used it stays and shows in Issues as loose). Shift+Delete: the tower with every
+  // step of its life, as one change. Both go through the list, with its checks, so Ctrl+Z undoes them in one step.
+  function deleteTowerOnMap(index, whole) {
+    const line = Number(state.doc?.placements[index]?.lineNo);
+    if (!line || historyBlocked()) return;
+    if (whole) stepList.deleteTower(line);
+    else stepList.deleteStep(line);
+  }
+
+  // U, T, A and C: a step for the tower, right after the last step of its life (or after its placement). A step that needs a
+  // point (a clone, an ability that aims) asks for it on the map first; the first ability of the tower's type is
+  // preselected, and a tower with none gets a status line and no step.
+  function addStepForTower(index, command) {
+    const p = state.doc?.placements[index];
+    const id = String(p?.towerId || '');
+    if (!p || !id || historyBlocked()) return;
+    const after = StepModel.towerTail(steps.text, id, Number(p.lineNo));
+    if (!after) return;
+    // An ability step names no tower; it only goes where the tower's steps are.
+    const args = command === 'UseAbility' ? {} : { id };
+    let mineIds;
+    if (command === 'UseAbility') {
+      const mine = StepModel.abilitiesOfTower(abilities(), p.towerName);
+      // An empty catalogue is a host problem, not a tower without abilities: the pick path reports it.
+      if (!mine.length && abilities().length) {
+        setStatus(`${p.towerName || `Slot ${p.slot}`} has no ability to use.`);
+        return;
+      }
+      if (mine.length) {
+        args.ability = mine[0].id;
+        mineIds = mine.map((x) => x.id); // the choices of the pick bar: only this tower's, the macro skips the others
+      }
+    }
+    stepList.addStep(command, { after, args, only: command === 'UseAbility' && args.ability ? mineIds : undefined });
+  }
 
   function spatialActionsFromText(text) {
     if (!window.StrategySpatial?.parse) return [];
@@ -4762,7 +4824,10 @@
     ev.preventDefault();
     ev.stopPropagation();
     const index = Number(ev.currentTarget.dataset.index);
+    blurMarkerFocus();
     selectPlacement(index, false);
+    // The keys of the tower need the focus here, but not yet: a field of the side panel confirms what is typed when it loses it,
+    // and that applies the document again in the middle of this press (finishMarkerDrag gives it at the end of a click).
     const p = state.doc.placements[index];
     state.dragging = { pointerId: ev.pointerId, index, oldX: p.x, oldY: p.y };
     showKeepOut(index);
@@ -4810,7 +4875,16 @@
       const overlap = state.collisionSet.has(drag.index) ? ' • projected overlap' : '';
       setStatus(`Moved ${p.towerName || `Slot ${p.slot}`} to (${p.x}, ${p.y})${overlap}.`);
     }
+    // The press cancelled the browser's own focus: the keyboard is put on the tower once the click or the drag is over.
+    if (ev.type === 'pointerup') state.markerEls[drag.index]?.focus({ preventScroll: true });
     dragEnded();
+  }
+
+  // A press on the empty map or on an action handle is cancelled, so the browser leaves the keyboard on the tower clicked
+  // before it: without this, Delete and the letters would still act on a tower that is no longer the selection.
+  function blurMarkerFocus() {
+    const el = document.activeElement;
+    if (el && state.markerEls.includes(el)) el.blur();
   }
 
   function actionPointerDown(ev) {
@@ -4818,6 +4892,7 @@
     ev.preventDefault();
     ev.stopPropagation();
     const index = Number(ev.currentTarget.dataset.index);
+    blurMarkerFocus();
     selectAction(index, false);
     const action = state.doc.spatialActions[index];
     state.actionDragging = { pointerId: ev.pointerId, index, oldX: action.x, oldY: action.y, node: ev.currentTarget };
@@ -4925,6 +5000,7 @@
       pickAt(ev);
       return;
     }
+    if (tapped && !state.calibration.marking) blurMarkerFocus();
     if (tapped && (state.selectedIndex >= 0 || state.selectedActionIndex >= 0) && !state.calibration.marking) {
       clearSelection();
       setStatus('Selection cleared.');
@@ -6259,8 +6335,32 @@
   const formOf = (command) => StepModel.FORMS.find((f) => f.command === command) || null;
   const towerFields = (form) => (form?.fields || []).filter((f) => f.type === 'tower' && !f.optional);
   const stepAt = (line) => steps.model?.steps.find((s) => s.lines.includes(line)) || null;
-  // "G Minigunner" is the golden version of the same tower.
-  const plainName = (name) => String(name || '').replace(/^G\s+(?=\S)/, '').toLowerCase();
+  // "G Minigunner" is the golden version of the same tower; case and extra spaces do not matter ("DJ  Booth" is "DJ Booth").
+  const plainName = (name) => String(name || '').trim().replace(/\s+/g, ' ').replace(/^G\s+(?=\S)/i, '').toLowerCase();
+
+  // The tower a name stands for, by the catalog the host sent: its path towers (canonical, display, aliases) and the abilities (tower,
+  // towerAliases: "DJ" is "DJ Booth"). The first name of a group is the one shown. A name the catalog does not know stands for itself,
+  // without the golden mark (plainName). The host does not send the display name of every tower, so this is as far as the Lab can see.
+  function towerIdentity(name) {
+    const key = plainName(name);
+    if (!key) return { key: '', label: '' };
+    const groups = listOf(state.strategyMetadata?.pathTowers)
+      .map((t) => [t.display || t.canonical, t.canonical, ...listOf(t.aliases)])
+      .concat(abilities().map((a) => [a.tower, ...listOf(a.towerAliases)]));
+    const group = groups.find((names) => names.some((n) => plainName(n) === key));
+    if (!group || !plainName(group[0])) return { key, label: String(name).trim().replace(/^G\s+(?=\S)/i, '') };
+    return { key: plainName(group[0]), label: String(group[0]).trim() };
+  }
+
+  const sameTower = (a, b) => {
+    const x = towerIdentity(a).key;
+    return Boolean(x) && x === towerIdentity(b).key;
+  };
+
+  function placementLimitOf(name) {
+    const known = listOf(state.doc?.loadout).concat(listOf(state.doc?.placements)).find((t) => plainName(t.towerName) === plainName(name) && Number(t.placementLimit) > 0);
+    return known ? Number(known.placementLimit) : null;
+  }
 
   // The lines of the towers whose centre is in a no-build zone, as the map has them now.
   function zoneLines() {
@@ -6282,6 +6382,8 @@
       classify: window.CommandCompat?.isConfigured() ? window.CommandCompat.classifyText : undefined,
       towerNameOf: (id) => placementByTowerId(id)?.towerName || '',
       maxLevelOf: (name) => Number(listOf(state.doc?.loadout).find((t) => plainName(t.towerName) === plainName(name))?.maxLevel) || null,
+      // How many of this tower can be alive at once (null: no limit, or the catalog does not know it): from the loadout or a placement.
+      placementLimitOf: (name) => placementLimitOf(name),
       knownTowers: knownTowers(),
       abilities: abilities().length ? abilities() : undefined,
     };
@@ -6578,7 +6680,8 @@
     }
     if (pick.command === 'UseAbility') {
       const mine = new Set(state.doc.requiredTowers.map(plainName));
-      const list = abilities().slice().sort((a, b) => Number(mine.has(plainName(b.tower))) - Number(mine.has(plainName(a.tower))));
+      const owned = (a) => [a.tower, ...listOf(a.towerAliases)].some((n) => mine.has(plainName(n)));
+      const list = abilities().filter((a) => !pick.only || pick.only.includes(a.id)).sort((a, b) => Number(owned(b)) - Number(owned(a)));
       return [{ name: 'ability', label: 'Ability', options: list.map((a) => ({ value: a.id, label: `${a.label || a.id} · ${a.tower}` })) }];
     }
     return towerFields(pick.form).map((field) => ({
@@ -6608,7 +6711,10 @@
     return true;
   }
 
-  function startPick({ command, step }) {
+  // after, args: where the step goes and what it already says (from the keys of a tower); without them the selection decides.
+  // paste: a build taken by StepModel.towerBuild (Ctrl+V): the pick is a Place tower one that ends in pasteTower, not in a step.
+  // Its caller gives args.slot: the slot of the copied tower's type in THIS loadout (see pasteSlot).
+  function startPick({ command, step, after, args, only, paste }) {
     const form = formOf(command);
     if (!state.doc || !form || state.codeMode || historyBlocked()) return;
     endPick();
@@ -6617,21 +6723,23 @@
       command,
       form,
       line: step ? step.lines[0] : 0,
-      after: step || !selected.length ? undefined : Math.max(...selected),
+      after: step || paste ? undefined : after !== undefined ? after : selected.length ? Math.max(...selected) : undefined,
       basis: steps.text,
-      args: step ? { ...step.args } : { ...form.defaults, x: undefined, y: undefined },
+      args: step ? { ...step.args } : { ...form.defaults, x: undefined, y: undefined, ...args },
+      only: step ? undefined : only,
+      paste: paste || null,
       choices: [],
     };
     const tower = state.doc.placements[state.selectedIndex];
     // The slot used the last time comes first; without one, the slot of the selected tower. settlePick drops one that is not in the loadout.
-    if (!step && command === 'SpawnTower') {
+    if (!step && !paste && command === 'SpawnTower') {
       if (state.lastPickSlot) pick.args.slot = state.lastPickSlot;
       else if (tower) pick.args.slot = tower.slot;
     }
     if (!settlePick(pick)) return;
     closeMenus();
     const what = step ? StepModel.describe(step) : null;
-    els.pickTitle.textContent = step ? `New point for ${[what.verb, what.subject].filter(Boolean).join(' ')}` : `${form.label}: choose the point`;
+    els.pickTitle.textContent = paste ? `Paste ${paste.id}: choose the point` : step ? `New point for ${[what.verb, what.subject].filter(Boolean).join(' ')}` : `${form.label}: choose the point`;
     keepFit(() => {
       state.pick = pick;
       els.pickBar.hidden = false;
@@ -6640,7 +6748,13 @@
       paintPickFields();
     });
     (els.pickFields.children[0]?.children[1] || els.pickCancelBtn).focus();
-    setStatus(`${els.pickTitle.textContent}. Esc leaves without a change.`);
+    // The counter is a live region of its own (it also speaks when the slot changes); the status line carries it too.
+    paintPickStatus();
+  }
+
+  function paintPickStatus() {
+    const counted = els.pickCount.textContent ? `${els.pickCount.textContent}. ` : '';
+    setStatus(`${els.pickTitle.textContent}. ${counted}${state.pick?.paste ? 'Esc cancels.' : 'Esc leaves without a change.'}`);
   }
 
   // The bar takes room from the map: a map that was shown whole is still shown whole.
@@ -6671,16 +6785,48 @@
         select.value = String(pick.args[choice.name]);
         select.addEventListener('change', () => {
           pick.args[choice.name] = select.value;
-          if (pick.command === 'SpawnTower' && choice.name === 'slot') state.lastPickSlot = Number(select.value) || 0;
+          if (pick.command === 'SpawnTower' && choice.name === 'slot' && !pick.paste) state.lastPickSlot = Number(select.value) || 0;
           els.ghostLayer.replaceChildren();
           clearKeepOut();
           paintPickText();
+          paintPickCount();
+          paintPickStatus();
         });
         label.append(name, select);
         return label;
       }),
     );
     paintPickText();
+    paintPickCount();
+  }
+
+  // Place tower (and the paste of a copied tower) says what the new tower adds up to, counted where it
+  // goes: "Farm 4/10 · towers 18/20". A tower without a limit shows just its count ("Assassin 5"); past the base of the total
+  // (40, or 20 with Limitation) it says the Re-enforcements skill is needed.
+  function pickCountText(pick) {
+    const stats = steps.model?.towerStats;
+    const slot = Number(pick.args.slot);
+    const name = String(state.doc?.requiredTowers?.[slot - 1] ?? '').trim().replace(/^G\s+(?=\S)/i, '');
+    if (!stats || !name) return '';
+    // Add step goes after the selected step, so the counts are those of that point (what the warning of the new line will say);
+    // a paste, or no selection, goes to the end of the strategy.
+    const here = !pick.paste && pick.after !== undefined ? StepModel.towerCountsAt(steps.model.steps, pick.after, placementLimitOf) : stats;
+    const seen = here.types[StepModel.towerTypeKey(name)];
+    const count = (seen ? seen.count : 0) + 1;
+    const limit = seen ? seen.limit : placementLimitOf(name);
+    const total = here.total + 1;
+    // past the base the Re-enforcements skill is needed; past the base plus its 10 levels, no skill is enough
+    const skill = total > stats.base + StepModel.TOWER_LIMITS.skillLevels ? ' \u00b7 over the limit' : total > stats.base ? ' + skill' : '';
+    // the totals are not confirmed in the game yet: the part that depends on them says so, as the summary does
+    const sure = skill && !stats.baseConfirmed ? ' (to confirm)' : '';
+    return `${name} ${limit ? `${count}/${limit}` : count} \u00b7 towers ${total}/${stats.base}${skill}${sure}`;
+  }
+
+  function paintPickCount() {
+    const pick = state.pick;
+    const text = pick && pick.command === 'SpawnTower' && !pick.line ? pickCountText(pick) : '';
+    // Always in the accessibility tree while the bar is shown (a hidden element can lose its first announcement); empty it shows nothing.
+    els.pickCount.textContent = text;
   }
 
   // point: it needs one. either: it can do without. none: it takes none.
@@ -6769,12 +6915,27 @@
   }
 
   function finishPick(point) {
-    const { command, line, after, basis, args } = state.pick;
+    const { command, line, after, basis, args, paste } = state.pick;
     if (line && stepAt(line)?.command !== command) {
       losePick();
       return;
     }
+    // The upgrades of a copy belong to its tower type: another slot is refused, and the bar stays so the slot can be put back.
+    if (paste && !pasteSlot(paste)) {
+      endPick();
+      sayNotDone(notInLoadout(paste));
+      return;
+    }
+    if (paste && !sameTower(state.doc.requiredTowers[Number(args.slot) - 1], paste.name)) {
+      sayNotDone(`The copy is ${/^[aeiou]/i.test(paste.name) ? 'an' : 'a'} ${paste.name}; pick its slot.`);
+      return;
+    }
     endPick();
+    // It always goes to the end of the steps, so it has no line to follow and no basis to answer for.
+    if (paste) {
+      applyStepOp({ type: 'pasteTower', build: paste, slot: Number(args.slot) || undefined, x: point.x, y: point.y });
+      return;
+    }
     if (!line && command === 'SpawnTower' && Number(args.slot)) state.lastPickSlot = Number(args.slot);
     if (line) applyStepOp({ type: 'update', line, args: { x: point.x, y: point.y } }, { basis });
     else applyStepOp({ type: 'insert', ...(after === undefined ? {} : { after }), command, args: { ...args, ...(args.slot ? { slot: Number(args.slot) } : {}), ...point } }, { basis });
@@ -6793,6 +6954,76 @@
     });
     // Back to the list it was started from.
     if (hadFocus) els.stepList.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  // ---- Ctrl+C and Ctrl+V: a tower's build (its placement and its upgrades) copied and put down as a new tower ----
+  // The copy is kept here, in the editor: it is not the system clipboard, and loading another strategy does not clear it.
+  let copiedBuild = null;
+
+  // The tower of the selected step in the list (any step that names one), else the one selected on the map, else the last placed.
+  function copyTower() {
+    if (!state.doc) return;
+    const listed = stepList.selectedLines()[0];
+    const onMap = state.doc.placements[state.selectedIndex];
+    const line = listed && towerOfStep(stepAt(listed)) ? listed : onMap ? Number(onMap.lineNo) : undefined;
+    const { build, error } = StepModel.towerBuild(steps.text, { line }, stepContext());
+    if (error) {
+      if (error.startsWith('No tower')) setStatus(error);
+      else sayNotDone(error);
+      return;
+    }
+    // The name the catalog gives the tower, so a strategy that calls it another way ("DJ" and "DJ Booth") still finds it.
+    copiedBuild = { ...build, name: towerIdentity(build.name).label || build.name };
+    const what = build.levels ? `place and ${build.levels} upgrade${build.levels === 1 ? '' : 's'}` : 'place only';
+    setStatus(`Copied ${build.id}: ${what}. Ctrl+V pastes it.`);
+  }
+
+  // The point is asked for exactly as Add step > Place tower does it (same bar, same Snap); the click ends in one pasteTower edit.
+  function pasteTower() {
+    if (!state.doc) return;
+    if (!copiedBuild) {
+      setStatus('Nothing copied yet: select a tower and press Ctrl+C.');
+      return;
+    }
+    const slot = pasteSlot(copiedBuild);
+    if (!slot) {
+      sayNotDone(notInLoadout(copiedBuild));
+      return;
+    }
+    startPick({ command: 'SpawnTower', paste: copiedBuild, args: { slot } });
+  }
+
+  const notInLoadout = (build) => `${build.name ? `${build.name} is` : 'This tower is'} not in this strategy's loadout: add it first, or copy another tower.`;
+
+  // The slot of the copied tower's type in the loadout of the strategy that is open (the slot number of the copy means nothing in
+  // another strategy); 0 when it is not there. Ranked: a slot that says the same as the copy (case and inner spaces aside), then a slot
+  // of the same tower with the same golden state, then any slot of the same tower, by the catalog's name (see towerIdentity).
+  // Every one of them is a slot finishPick accepts.
+  function pasteSlot(build) {
+    if (!towerIdentity(build.name).key) return 0;
+    const names = state.doc.requiredTowers.slice(0, 5);
+    const norm = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const golden = (name) => /^G\s+(?=\S)/i.test(String(name || '').trim());
+    const exact = norm(build.entry);
+    const rank = [
+      (name) => exact && norm(name) === exact,
+      (name) => golden(name) === golden(build.entry),
+      () => true
+    ];
+    for (const test of rank) {
+      const found = names.findIndex((name) => sameTower(name, build.name) && test(name));
+      if (found >= 0) return found + 1;
+    }
+    return 0;
+  }
+
+  // Whether Ctrl+C / Ctrl+V are the tower's: not in a field, a select, an editable element or Code (they keep the browser's
+  // copy and paste), not with text selected in the page (native copy), not behind a dialog or while a point is being chosen.
+  function towerClipboardKey(ev) {
+    if (!state.doc || state.codeMode || state.pick || dialogOpen() || els.workspace.inert || ev.repeat) return false;
+    const target = ev.target;
+    if (isTyping(target) || target instanceof HTMLSelectElement || target?.isContentEditable) return false;
+    return !(ev.key.toLowerCase() === 'c' && String(window.getSelection?.() ?? '') !== '');
   }
 
   function cancelPick() {
@@ -6901,7 +7132,10 @@
     const selectedLine = Number((previous.placements[state.selectedIndex] || previous.spatialActions?.[state.selectedActionIndex])?.lineNo) || 0;
     const listedLines = stepList.selectedLines();
     const focused = [['markerEls', 'placements']]
-      .map(([nodes, items]) => ({ nodes, items, line: Number(previous[items]?.[state[nodes].indexOf(document.activeElement)]?.lineNo) || 0 }))
+      .map(([nodes, items]) => {
+        const index = state[nodes].indexOf(document.activeElement);
+        return { nodes, items, index, line: Number(previous[items]?.[index]?.lineNo) || 0 };
+      })
       .find((f) => f.line);
 
     // The analysed text belongs to the document that was open when it was sent; keep its identity.
@@ -6977,7 +7211,14 @@
     });
     if (focused) {
       const line = follow(focused.line);
-      state[focused.nodes][payload[focused.items].findIndex((item) => Number(item.lineNo) === line)]?.focus({ preventScroll: true });
+      const kept = line ? state[focused.nodes][payload[focused.items].findIndex((item) => Number(item.lineNo) === line)] : null;
+      // The one that had the keyboard is gone (Delete, Shift+Delete, an undo): the one that took its place by index has it, else
+      // the last one, else the step list. The page never gets it, so the keys keep working.
+      const near = state[focused.nodes];
+      (kept || near[Math.min(focused.index, near.length - 1)] || {
+        // The list is behind another tab of the rail: the selected tab takes the keyboard instead (the tabs are not switched).
+        focus: (opts) => (els.panelSteps.hidden ? RAIL_PANELS.find(([, , panel]) => !panel.hidden)?.[1] ?? els.tabSteps : { focus: () => stepList.focusList() }).focus(opts),
+      }).focus({ preventScroll: true });
     }
     renderDocBar();
     if (!sameTowers) refreshPortraitStatus().then(updateHealth);
@@ -6996,6 +7237,7 @@
     insert: 'Step added',
     insertText: 'Steps added',
     duplicate: 'Duplicated',
+    pasteTower: 'Tower pasted',
     move: 'Moved',
     remove: 'Deleted',
     removeTower: 'Tower deleted with its steps',
@@ -7038,7 +7280,7 @@
     let line = 0;
     if (op.type === 'undo') line = changedLine(before, text, focusLine);
     else if (op.type === 'redo') line = focusLine || changedLine(before, text, 0);
-    else if (['insert', 'insertText', 'duplicate'].includes(op.type)) line = focusLine;
+    else if (['insert', 'insertText', 'duplicate', 'pasteTower'].includes(op.type)) line = focusLine;
     if (line) {
       showStep(line, reason !== 'op');
     } else if (op.type === 'move') {
@@ -7053,7 +7295,7 @@
       followStep(stepAt(stepList.selectedLines()[0]), false);
     }
 
-    const added = op.type === 'insert' && state.doc.placements.findIndex((p) => Number(p.lineNo) === focusLine);
+    const added = (op.type === 'insert' || op.type === 'pasteTower') && state.doc.placements.findIndex((p) => Number(p.lineNo) === focusLine);
     const trouble = added === false || added < 0 ? '' : state.collisionSet.has(added) ? ' It overlaps another tower.' : state.zoneSet.has(added) ? ' It is in a no-build zone.' : '';
     setStatus(`${EDIT_DONE[op.type] || 'Step changed'}.${trouble} ${reason === 'undo' ? 'Ctrl+Y does it again.' : 'Ctrl+Z undoes it.'}`);
   }
@@ -7150,19 +7392,6 @@
     setStatus('Raw text reloaded from the strategy that is currently open.');
   }
 
-  // What the "?" button on the map lists: the gestures and keys that exist (markerKeydown, nudgeAction, placementTarget...).
-  const STAGE_HINTS_VISUAL = [
-    'Mouse wheel: zoom',
-    'Drag the map: pan',
-    'Drag a tower or an action: move it',
-    'Alt while dragging: ignore Snap',
-    'Right-click an empty spot: move the selected tower or action there',
-    '0: fit the whole map',
-    'Arrow keys on a selected tower or action: move it 1 px',
-    'Shift + Arrow keys: move it 10 px',
-  ];
-  const STAGE_HINTS_CODE = ['Ctrl+E switches back to Visual', 'Apply parses the text', 'Save writes it to a .strat'];
-
   function paintEditorMode() {
     const code = state.codeMode;
     els.codeView.hidden = !code;
@@ -7179,7 +7408,8 @@
       toggleStageHelp(false);
     }
     els.stageHint.replaceChildren(
-      ...(code ? STAGE_HINTS_CODE : STAGE_HINTS_VISUAL).map((text) => {
+      // The "?" button on the map lists the gestures and keys of the shortcuts table (shortcuts.js), the same one as the dialog.
+      ...(code ? Shortcuts.CODE_HINTS : Shortcuts.quickLines()).map((text) => {
         const li = document.createElement('li');
         li.textContent = text;
         return li;
@@ -7591,8 +7821,95 @@
 
   // A dialog (or the calibration marking) is on top of the document: its keys are not the document's.
   function dialogOpen() {
-    return Boolean(pendingConfirm) || !els.zonesModal.hidden || !els.mapTourModal.hidden || state.calibration.open || state.calibration.marking || Boolean(state.calibrationWorld);
+    return Boolean(pendingConfirm) || !els.zonesModal.hidden || !els.mapTourModal.hidden || !els.shortcutsModal.hidden || state.calibration.open || state.calibration.marking || Boolean(state.calibrationWorld);
   }
+
+  // ---- navigation keys and the shortcut help ----
+  // Ctrl+F: the search box of the step list takes the focus, from wherever it is, after showing the Steps tab if it is
+  // behind another one. step-list.js has no call for it, so the box is found by its class. Code mode has no list to reach.
+  function focusStepSearch() {
+    const search = els.stepList.querySelector('.sl-search');
+    if (!search || els.railBody.inert) return;
+    if (els.panelSteps.hidden) showRailPanel('steps');
+    search.focus();
+    search.select();
+  }
+
+  // The keys of the macro are read again each time the help opens (the user may have changed them in the macro since).
+  let shortcutsBack = null;
+  let recordingTurn = 0;
+  const RECORDING_KEYS_WAIT_MS = 5000;
+
+  function paintShortcuts(answer) {
+    Shortcuts.render(els.shortcutsBody, { recording: Shortcuts.recordingGroup(answer) });
+  }
+
+  async function loadRecordingKeys() {
+    const turn = ++recordingTurn;
+    if (!window.ahk?.GetRecordingKeys) {
+      paintShortcuts({ ok: false, error: 'The macro settings could not be read.' });
+      return;
+    }
+    // If the host never answers, the help would stay on "Reading the keys..." for good: after a wait it shows the failed
+    // state instead. A late answer still repaints with the real keys (same turn guard).
+    const stopWaiting = window.setTimeout(() => {
+      if (turn === recordingTurn && !els.shortcutsModal.hidden) paintShortcuts({ ok: false, error: 'The macro keys could not be read: the macro did not answer.' });
+    }, RECORDING_KEYS_WAIT_MS);
+    let answer;
+    try {
+      answer = parseHostJson(await ahk.GetRecordingKeys());
+    } catch (err) {
+      answer = { ok: false, error: `The macro keys could not be read: ${String(err.message || err)}` };
+    }
+    window.clearTimeout(stopWaiting);
+    if (turn !== recordingTurn || els.shortcutsModal.hidden) return;
+    paintShortcuts(answer);
+  }
+
+  function openShortcuts() {
+    if (dialogOpen()) return;
+    shortcutsBack = document.activeElement;
+    paintShortcuts({ loading: true });
+    els.shortcutsModal.hidden = false;
+    els.shortcutsBody.scrollTop = 0;
+    syncBackdrop();
+    els.shortcutsBody.focus();
+    loadRecordingKeys();
+  }
+
+  function closeShortcuts() {
+    if (els.shortcutsModal.hidden) return;
+    recordingTurn += 1;
+    els.shortcutsModal.hidden = true;
+    syncBackdrop();
+    const back = shortcutsBack;
+    shortcutsBack = null;
+    (back && back !== document.body && back.isConnected ? back : els.shortcutsBtn).focus({ preventScroll: true });
+    // The opener may be something that cannot take the focus now (a menu item in a menu that closed): the keyboard button does.
+    if (document.activeElement !== back) els.shortcutsBtn.focus({ preventScroll: true });
+  }
+
+  // Tab goes round between the list and Close; Ctrl combinations are not the document's while the help is open.
+  function shortcutsKey(ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeShortcuts();
+    } else if (ev.key === 'Tab') {
+      const order = [els.shortcutsBody, els.shortcutsCloseBtn];
+      const at = order.indexOf(ev.target);
+      ev.preventDefault();
+      order[(Math.max(at, 0) + (ev.shiftKey ? order.length - 1 : 1)) % order.length].focus();
+    } else if ((ev.ctrlKey || ev.metaKey) && !(ev.key.toLowerCase() === 'c' && !ev.altKey && !ev.shiftKey)) {
+      ev.preventDefault();
+    }
+  }
+
+  els.shortcutsBtn.addEventListener('click', openShortcuts);
+  els.shortcutsCloseBtn.addEventListener('click', closeShortcuts);
+  // A click on the dim area around the dialog closes it, a click inside does not.
+  els.shortcutsModal.addEventListener('click', (ev) => {
+    if (ev.target === els.shortcutsModal) closeShortcuts();
+  });
 
   // Before anything else sees it: Esc leaves the pick wherever the focus is.
   window.addEventListener(
@@ -7614,7 +7931,7 @@
         ev.stopPropagation();
         return;
       }
-      if (ev.key !== 'Escape' || !state.pick || pendingConfirm) return;
+      if (ev.key !== 'Escape' || !state.pick || pendingConfirm || !els.shortcutsModal.hidden) return;
       ev.preventDefault();
       ev.stopPropagation();
       cancelPick();
@@ -7640,6 +7957,10 @@
     if (mapTour?.running()) {
       // Nothing is opened, saved, undone or closed until the run ends.
       if (ev.key === 'Escape' || ev.ctrlKey) ev.preventDefault();
+      return;
+    }
+    if (!els.shortcutsModal.hidden) {
+      shortcutsKey(ev);
       return;
     }
     if (ev.key === 'Escape') {
@@ -7700,8 +8021,8 @@
       ev.target instanceof HTMLSelectElement ||
       ev.target instanceof HTMLTextAreaElement;
     const key = ev.key.toLowerCase();
-    if (ev.ctrlKey && /^[eyz]$/.test(key) && dialogOpen()) {
-      // Ctrl+E would close the calibration and switch what is behind the dialog; Ctrl+Z and Ctrl+Y are the document's too.
+    if (ev.ctrlKey && /^[eyzf]$/.test(key) && dialogOpen()) {
+      // Ctrl+E would close the calibration and switch what is behind the dialog; Ctrl+Z, Ctrl+Y and Ctrl+F are the document's too.
       if (!isTyping(ev.target)) ev.preventDefault();
       return;
     }
@@ -7720,9 +8041,25 @@
     } else if (ev.ctrlKey && key === 'y' && !isTyping(ev.target)) {
       ev.preventDefault();
       redo();
-    } else if (key === '0' && state.doc && !ev.ctrlKey && !inField && !els.workspace.inert) {
+    } else if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey && (key === 'c' || key === 'v') && towerClipboardKey(ev)) {
+      ev.preventDefault();
+      if (key === 'c') copyTower();
+      else pasteTower();
+    } else if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && key === 'f') {
+      // The browser's own search has nothing to find in this page.
+      ev.preventDefault();
+      focusStepSearch();
+    } else if ((key === '0' || (key === 'f' && !ev.altKey && !ev.metaKey && !ev.shiftKey)) && state.doc && !ev.ctrlKey && !inField && !els.workspace.inert) {
       ev.preventDefault();
       fitWorld(true);
+    } else if (/^[+=-]$/.test(key) || ev.code === 'NumpadAdd' || ev.code === 'NumpadSubtract') {
+      if (state.doc && !state.codeMode && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !inField && !els.workspace.inert) {
+        ev.preventDefault();
+        zoomFromCentre(key === '-' || ev.code === 'NumpadSubtract' ? -1 : 1);
+      }
+    } else if (key === '?' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !inField && !els.workspace.inert) {
+      ev.preventDefault();
+      openShortcuts();
     }
   });
 

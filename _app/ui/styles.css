@@ -1110,6 +1110,11 @@ input[type='number']::-webkit-inner-spin-button {
   flex: 1 1 280px;
 }
 
+.pick-count {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .pick-fields {
   display: flex;
   flex-wrap: wrap;
