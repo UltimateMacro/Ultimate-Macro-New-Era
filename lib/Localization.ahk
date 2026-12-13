@@ -109,18 +109,30 @@ LocalizationApplyGui(gui) {
                 || ctrl.Type = "Radio" || ctrl.Type = "Link")
                 continue
             if !LocalizationControlSources.Has(ctrl.Hwnd)
-                LocalizationControlSources[ctrl.Hwnd] := {source: ctrl.Text, applied: ctrl.Text, initialized: false}
+                LocalizationControlSources[ctrl.Hwnd] := {source: ctrl.Text, values: "", applied: ctrl.Text, initialized: false}
             state := LocalizationControlSources[ctrl.Hwnd]
-            if state.initialized && ctrl.Text != state.applied
+            if state.initialized && !(ctrl.Text == state.applied) {
                 state.source := ctrl.Text
-            original := state.source
-            translated := TranslateText(original)
-            if translated != original
+                state.values := ""
+            }
+            translated := IsObject(state.values) ? TF(state.source, state.values) : TranslateText(state.source)
+            ; Compared with what is on screen: back in English the translation equals the source, but the old language still shows.
+            if !(ctrl.Text == translated)
                 ctrl.Text := translated
-            state.applied := translated
+            ; What the control gives back after the assignment, which is what the next call compares (not the text it was given).
+            state.applied := ctrl.Text
             state.initialized := true
         }
     }
+}
+
+; Shows a message in the active language and remembers its English source (and the {name} values of TF), so a later language
+; change translates it again. Use it for texts written while the window is open; "" clears the control.
+LocalizationSetText(ctrl, source, values := "") {
+    global LocalizationControlSources
+    ctrl.Text := IsObject(values) ? TF(source, values) : TranslateText(source)
+    ; applied = the text as the control gives it back, which is what LocalizationApplyGui compares.
+    LocalizationControlSources[ctrl.Hwnd] := {source: source, values: values, applied: ctrl.Text, initialized: true}
 }
 
 LocalizationLanguageOptions() {
@@ -152,9 +164,13 @@ LocalizationReplaceChoices(ctrl, choices, selected) {
 }
 
 LocalizationRefreshLists() {
-    global SwapUnitCtrl, TimeScaleModeCtrl, FarmPicker, FarmSectionIds, FarmInputs
-    LocalizationReplaceChoices(SwapUnitCtrl, [TranslateText("Runs"), TranslateText("Minutes")], SwapUnitCtrl.Value)
-    LocalizationReplaceChoices(TimeScaleModeCtrl, [TranslateText("OFF"), "1.5x", "2x"], TimeScaleModeCtrl.Value)
+    global SwapUnitCtrl, TimeScaleModeCtrl, TimeScaleMainCtrl, FarmPicker, FarmSectionIds, FarmInputs
+    if IsSet(SwapUnitCtrl)
+        LocalizationReplaceChoices(SwapUnitCtrl, [TranslateText("Runs"), TranslateText("Minutes")], SwapUnitCtrl.Value)
+    if IsSet(TimeScaleModeCtrl)
+        LocalizationReplaceChoices(TimeScaleModeCtrl, [TranslateText("OFF"), "1.5x", "2x"], TimeScaleModeCtrl.Value)
+    if IsSet(TimeScaleMainCtrl)
+        LocalizationReplaceChoices(TimeScaleMainCtrl, [TranslateText("OFF"), "1.5x", "2x"], TimeScaleMainCtrl.Value)
     if IsSet(FarmPicker) {
         selected := FarmPicker.Value
         sections := []

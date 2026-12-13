@@ -14,7 +14,7 @@
         TimeScaleMode := mode
         UseTimeScale := mode != "OFF"
         TimeScaleMultiplier := mode = "2x" ? 2 : mode = "1.5x" ? 1.5 : 1
-        TimeScaleModeCtrl.Choose(LocalizationTimeScaleIndex(mode))
+        TimeScaleSyncControls(mode)
         return "Match speed set to **" (mode = "OFF" ? "1x" : mode) "**."
     }
     if command = "party"

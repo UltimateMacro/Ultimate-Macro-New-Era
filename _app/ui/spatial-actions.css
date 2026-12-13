@@ -1,0 +1,12 @@
+/* Spatial actions: the SVG layer that action-map.js draws into (its look is in action-map.css).
+   Colours come from tokens only: --act-* for the action types (the same ones the map uses). */
+
+.action-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}

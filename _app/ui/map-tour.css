@@ -1,0 +1,474 @@
+/* "Capture maps" dialog (map-tour.js). Theme tokens only (styles.css :root), so it follows the macro's theme. The dialog has one
+   size in its three states, and only the lists scroll: in the smallest window of the Lab nothing is cut. */
+
+.dialog.mt-dialog {
+  width: min(960px, 100%);
+  height: min(680px, 100%);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.mt-dialog .win-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dialog-body.mt-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ---------- setup ---------- */
+
+.mt-setup {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 352px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.mt-setup > .notice {
+  grid-column: 1 / -1;
+  align-items: center;
+  margin: var(--s-3) var(--s-4) 0;
+}
+
+.mt-config {
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-right: 1px solid var(--rule);
+}
+
+.mt-steps {
+  margin: 0;
+  padding-left: var(--s-4);
+  color: var(--text-2);
+}
+
+.mt-steps li + li {
+  margin-top: var(--s-1);
+}
+
+.mt-key {
+  padding: 0 var(--s-1);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-ctl);
+  background: var(--ctl);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.mt-what,
+.mt-scope {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* The notices of this dialog do not always have a title. */
+.mt-dialog .notice-title:empty {
+  display: none;
+}
+
+.mt-what legend,
+.mt-scope legend {
+  padding: 0;
+}
+
+.mt-opt + .mt-opt {
+  margin-top: var(--s-1);
+}
+
+.mt-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+/* Under the ground: the note starts where the text of the label does, not under the box. */
+.mt-opt.is-sub {
+  display: block;
+  padding-left: var(--s-4);
+}
+
+.mt-opt.is-sub .mt-note {
+  padding-left: calc(var(--s-5) + var(--s-1));
+}
+
+/* Off while the ground zones are off: both texts as disabled text. */
+.mt-opt.is-sub.is-idle,
+.mt-opt.is-sub.is-idle .mt-note {
+  color: var(--disabled);
+}
+
+.mt-check {
+  min-height: var(--h-ctl);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.mt-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.mt-slot select {
+  width: 56px;
+}
+
+.mt-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.mt-what > .mt-note,
+.mt-what > .notice {
+  margin-top: var(--s-2);
+}
+
+.mt-maps {
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-3) var(--s-4) 0;
+}
+
+.mt-scope {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s-4);
+}
+
+.mt-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: var(--s-2) 0;
+}
+
+.mt-tools input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ---------- the lists ---------- */
+
+.mt-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.mt-empty {
+  margin: 0;
+  padding: var(--s-3) 0;
+  color: var(--muted);
+}
+
+/* The name of the group stays in sight over its maps. */
+.mt-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.mt-group-box {
+  min-height: var(--h-ctl);
+  display: inline-flex;
+  align-items: center;
+  padding-left: var(--s-1);
+}
+
+.mt-group-title {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.mt-fold {
+  width: 100%;
+  min-height: var(--h-ctl);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 var(--s-2) 0 var(--s-1);
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mt-fold::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: var(--muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3l5 5-5 5' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.mt-fold[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+
+/* A long title (Community · Sandbox Plus+) wraps in a narrow list instead of pushing the count out. */
+.mt-group-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mt-fold:hover {
+  background: var(--ctl-hover);
+}
+
+.mt-fold:focus-visible {
+  outline-offset: -2px;
+}
+
+.mt-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-1);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.mt-rows,
+.mt-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* position: the text of the tags for the screen reader is placed in its own row, not at the end of the list. */
+.mt-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding-right: var(--s-2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.mt-row:hover {
+  background: var(--ctl-hover);
+}
+
+.mt-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--h-ctl);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding-left: var(--s-1);
+}
+
+.mt-name {
+  overflow-wrap: anywhere;
+}
+
+/* The name and, under it, the discreet line of the walk and of the strategies that use it. */
+.mt-id {
+  min-width: 0;
+  display: grid;
+}
+
+.mt-walk {
+  color: var(--muted);
+  font-size: var(--fs-1);
+  overflow-wrap: anywhere;
+}
+
+.mt-detail {
+  color: var(--muted);
+  font-size: var(--fs-1);
+  overflow-wrap: anywhere;
+}
+
+.mt-row.is-off {
+  min-height: var(--h-ctl);
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  padding: var(--s-1) var(--s-2) var(--s-1) var(--s-5);
+}
+
+.mt-tags {
+  flex: none;
+  display: inline-flex;
+  gap: var(--s-1);
+}
+
+/* Not only the colour says which ones are saved. */
+.mt-tag:not(.ok) {
+  border-style: dashed;
+}
+
+/* ---------- running ---------- */
+
+.mt-run {
+  align-self: center;
+  justify-self: center;
+  width: min(520px, 100%);
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+}
+
+.mt-step,
+.mt-map {
+  margin: 0;
+}
+
+.mt-step {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--text-2);
+}
+
+.mt-map {
+  min-height: 1.45em;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Drawn by hand: the native bar loses its fill when it is thin, and the track and the fill take the colours of the theme. */
+.mt-bar {
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: var(--rule-strong);
+  overflow: hidden;
+}
+
+.mt-bar::-webkit-progress-bar {
+  background: var(--rule-strong);
+}
+
+.mt-bar::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.mt-bar::-moz-progress-bar {
+  background: var(--accent);
+}
+
+/* The second bar: the ground checked point by point. The text has a width of its own so that it does not move the bar. */
+.mt-probe {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.mt-probe .mt-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 6px;
+}
+
+.mt-probe .mt-note {
+  flex: none;
+  min-width: 22ch;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.mt-figures {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-4);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.mt-run > .notice {
+  margin-top: var(--s-3);
+}
+
+/* ---------- summary ---------- */
+
+.mt-summary {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4) 0;
+}
+
+.mt-filters {
+  align-self: flex-start;
+}
+
+.mt-result {
+  min-height: var(--h-ctl);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 152px;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-1) var(--s-2) var(--s-1) var(--s-1);
+  border-bottom: 1px solid var(--rule);
+}
+
+.mt-result .badge {
+  justify-self: end;
+  padding: 0 var(--s-2);
+  white-space: nowrap;
+}
+
+/* ---------- foot ---------- */
+
+.mt-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-top: 1px solid var(--rule);
+}
+
+.mt-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-1);
+}
+
+.mt-actions {
+  flex: none;
+  display: flex;
+  gap: var(--s-2);
+}
+
+.mt-setup[hidden],
+.mt-run[hidden],
+.mt-probe[hidden],
+.mt-summary[hidden],
+.mt-row[hidden] {
+  display: none;
+}

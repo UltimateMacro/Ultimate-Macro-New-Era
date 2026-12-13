@@ -1,0 +1,880 @@
+/* Step list: the order of the match as one row per step (see step-list.js).
+   Colours come only from the theme variables in styles.css (--bg, --panel, --surface, --selected, --on-selected,
+   --text, --text-2, --muted, --accent, --ok/--warn/--bad and their -bg pairs, --ctl*, --rule*, --focus).
+   The one exception is the slot colour of a tower, which arrives per row as --slot (from colorOf).
+   Scales: the same as styles.css (type 12/13/14/16, space 4/8/12/16/24, radius 6, control height 32). Rows are 44 px
+   (two lines); the controls inside a row are 24 px, the minimum target size. */
+
+.sl {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  color: var(--text);
+  font: 400 var(--fs-2) / 1.4 var(--font);
+}
+
+.sl[hidden],
+.sl-settings[hidden],
+.sl [hidden] {
+  display: none !important;
+}
+
+/* ---------- toolbar ---------- */
+
+.sl-toolbar {
+  position: relative;
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--rule-strong);
+  background: var(--panel);
+}
+
+.sl-tb-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+/* The type chips are compact so the five fit one row in a 340 px panel; in a narrower one they wrap to a second row.
+   Nothing scrolls or hides: a filter that cannot be seen does not exist. */
+.sl-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.sl .btn.sl-kind {
+  height: 24px;
+  padding: 0 var(--s-1);
+  gap: 2px;
+  font-size: var(--fs-1);
+}
+
+/* The number is dimmed text next to the name, with no box of its own. */
+.sl-kind .sl-count-chip {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.sl .btn.sl-kind[aria-pressed='true'] .sl-count-chip {
+  color: var(--on-selected);
+}
+
+.sl-search,
+.sl-tower-filter {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.sl input[type='text'],
+.sl input[type='search'] {
+  height: var(--h-ctl);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-ctl);
+  background: var(--input);
+  color: var(--input-text);
+}
+
+.sl input[type='text']:hover:not(:disabled),
+.sl input[type='search']:hover:not(:disabled) {
+  border-color: var(--ctl-line-hover);
+}
+
+.sl select:disabled,
+.sl input:disabled {
+  color: var(--disabled);
+  border-color: var(--rule-strong);
+}
+
+.sl-status {
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sl-count-chip {
+  min-width: 18px;
+  margin-left: var(--s-1);
+  padding: 0 var(--s-1);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.sl-ic {
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sl .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.sl [aria-pressed='true'].btn {
+  border-color: var(--accent);
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.sl-multibar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-1) var(--s-2);
+  border-bottom: 1px solid var(--rule-strong);
+  background: var(--surface);
+}
+
+.sl-multi-count {
+  margin-right: var(--s-2);
+  font-weight: 600;
+}
+
+.sl-loose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border-bottom: 1px solid var(--rule-strong);
+  background: var(--surface);
+}
+
+.sl-loose-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sl-pick {
+  padding: var(--s-1) var(--s-2);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* ---------- list ---------- */
+
+.sl-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sl-row,
+.sl-divider {
+  border-bottom: 1px solid var(--rule);
+  user-select: none;
+}
+
+.sl-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px 20px minmax(0, 1fr);
+  align-items: center;
+  grid-template-rows: minmax(44px, auto);
+  column-gap: var(--s-2);
+  padding: 0 var(--s-2);
+  transition: background-color 80ms ease-out;
+}
+
+.sl-row:hover,
+.sl-divider:hover {
+  background: var(--ctl-hover);
+}
+
+.sl-row.is-sel,
+.sl-divider.is-sel {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.sl-row:focus-visible,
+.sl-divider:focus-visible {
+  outline-offset: -2px;
+}
+
+.sl-cell {
+  min-width: 0;
+}
+
+.sl-handle {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  cursor: grab;
+}
+
+.sl-num {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-1);
+}
+
+.sl-mark {
+  display: flex;
+}
+
+.sl-swatch {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ctl-line);
+  border-radius: 5px;
+  background: var(--slot, transparent);
+  color: var(--muted);
+  overflow: hidden;
+}
+
+.sl-swatch.has-slot {
+  border-color: var(--ctl-line-hover);
+}
+
+.sl-portrait {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+/* The icon of the step type sits on the panel colour, so it reads on any slot colour of the theme. */
+.sl-glyph {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text-2);
+}
+
+.sl-glyph .sl-ic {
+  width: 12px;
+  height: 12px;
+}
+
+.sl-text {
+  overflow: hidden;
+  padding: var(--s-1) 0;
+}
+
+.sl-l1,
+.sl-l2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-l2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sl-l2 .sl-det {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sl-l2 .sl-tag {
+  flex: 0 0 auto;
+}
+
+.sl-verb {
+  font-weight: 600;
+}
+
+.sl-det {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sl-tag {
+  padding: 0 var(--s-1);
+  border: 1px solid var(--ctl-line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+/* Replay state, worded by the caller. Own background like .sl-issue: the status colours are only readable on the panel,
+   not on a selected row. The text always says it, the colour only adds to it. */
+.sl-l2 .sl-replay {
+  flex: 0 0 auto;
+  padding: 0 var(--s-1);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.sl .sl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.sl .sl-sr[hidden] {
+  display: none;
+}
+
+.sl-l2 .sl-replay[hidden] {
+  display: none;
+}
+
+.sl-l2 .sl-replay[data-tone='ok'] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.sl-l2 .sl-replay[data-tone='warn'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.sl-l2 .sl-replay[data-tone='bad'] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+/* By cell: the open form is inside the row too, on its own background. */
+.sl-row.is-sel > .sl-handle .sl-num,
+.sl-row.is-sel > .sl-text .sl-det,
+.sl-row.is-sel > .sl-text .sl-tag,
+.sl-row.is-sel > .sl-mark .sl-swatch,
+.sl-row.is-sel > .sl-ctl .sl-unit {
+  color: var(--on-selected);
+}
+
+/* While the controls show, the text ends before them (ellipsis) so they never cover it; the tags stay whole. The width
+   is by control type. Padding only: both lines are single-line, so the row keeps its height. */
+.sl-row[data-ctl='upgrade']:hover > .sl-text,
+.sl-row[data-ctl='upgrade']:focus-within > .sl-text,
+.sl-row[data-ctl='upgrade'].is-sel > .sl-text {
+  padding-right: 104px;
+}
+
+.sl-row[data-ctl='ms']:hover > .sl-text,
+.sl-row[data-ctl='ms']:focus-within > .sl-text,
+.sl-row[data-ctl='ms'].is-sel > .sl-text {
+  padding-right: 104px;
+}
+
+.sl-row[data-ctl='choice']:hover > .sl-text,
+.sl-row[data-ctl='choice']:focus-within > .sl-text,
+.sl-row[data-ctl='choice'].is-sel > .sl-text {
+  padding-right: 132px;
+}
+
+/* The controls of a row float over its right end and only show with the pointer on the row, the focus inside it, or
+   when it is selected. Opacity, not display or visibility: they stay in the tab order and do not move the layout. */
+.sl-ctl {
+  position: absolute;
+  top: 10px;
+  right: var(--s-2);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 80ms ease-out;
+}
+
+.sl-row:hover > .sl-ctl,
+.sl-row:focus-within > .sl-ctl {
+  background: var(--ctl-hover);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sl-row.is-sel > .sl-ctl {
+  background: var(--selected);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sl-line {
+  grid-column: 3 / -1;
+  padding: 0 0 var(--s-1);
+}
+
+/* It has its own background because the status colours are only readable on the panel, not on a selected row. */
+.sl-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-1);
+  width: fit-content;
+  margin-left: calc(-1 * var(--s-1));
+  padding: 0 var(--s-1);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+}
+
+.sl-issue .sl-ic {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.sl-issue.is-error .sl-ic {
+  color: var(--bad);
+}
+
+.sl-issue.is-warn .sl-ic {
+  color: var(--warn);
+}
+
+.sl-issue.is-info .sl-ic {
+  color: var(--accent-text);
+}
+
+/* An issue that leads to the tower on the map. */
+.sl-issue[data-link='map'] {
+  cursor: pointer;
+}
+
+.sl-msg {
+  margin-top: var(--s-1);
+  padding: 2px var(--s-2);
+  border-radius: 4px;
+  background: var(--bad-bg);
+  color: var(--text);
+  font-size: var(--fs-1);
+  white-space: normal;
+  user-select: text;
+}
+
+/* inline controls */
+.sl-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sl .btn.sl-step-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.sl input.sl-n {
+  width: 40px;
+  height: 24px;
+  padding: 0 var(--s-1);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.sl input.sl-ms {
+  width: 64px;
+  text-align: right;
+}
+
+.sl-unit {
+  margin-left: var(--s-1);
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sl select.sl-pick-sel {
+  max-width: 120px;
+  height: 24px;
+  padding: 0 var(--s-1);
+  font-size: var(--fs-1);
+}
+
+/* dividers (separators and notes) */
+.sl-divider {
+  min-height: 28px;
+  padding: 0 var(--s-2);
+  color: var(--muted);
+}
+
+.sl-div-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 28px;
+}
+
+.sl-rule {
+  flex: 1 1 var(--s-3);
+  height: 1px;
+  background: var(--rule-strong);
+}
+
+.sl-div-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-1);
+}
+
+.sl-divider.is-bare .sl-rule:last-child {
+  display: none;
+}
+
+.sl-divider.is-note .sl-div-label {
+  font-style: italic;
+}
+
+.sl-divider.is-sel {
+  color: var(--on-selected);
+}
+
+/* drag */
+.sl-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  transform: translateY(-1px);
+}
+
+.sl.is-dragging,
+.sl.is-dragging .sl-handle {
+  cursor: grabbing;
+}
+
+.sl-row.is-drag,
+.sl-divider.is-drag {
+  outline: 1px dashed var(--ctl-line-hover);
+  outline-offset: -2px;
+}
+
+/* ---------- open row: the full form ---------- */
+
+.sl-detail {
+  grid-column: 1 / -1;
+  margin: var(--s-1) calc(-1 * var(--s-2)) 0;
+  padding: var(--s-3) var(--s-2);
+  border-top: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: default;
+  user-select: text;
+}
+
+.sl-hint {
+  margin: 0 0 var(--s-2);
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sl-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2) var(--s-3);
+}
+
+.sl-field {
+  min-width: 0;
+}
+
+.sl-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.sl-flabel {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text-2);
+  font-size: var(--fs-1);
+}
+
+.sl input.sl-input,
+.sl select.sl-select {
+  width: 100%;
+}
+
+.sl .sl-num-input {
+  font-variant-numeric: tabular-nums;
+}
+
+.sl input.sl-raw,
+.sl input.sl-key {
+  font-family: var(--mono);
+  font-size: var(--fs-1);
+}
+
+.sl-point {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+
+.sl-axis {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.sl-check {
+  width: 16px;
+  height: 16px;
+  margin: 0 var(--s-2) 0 0;
+  vertical-align: middle;
+}
+
+.sl-check-label {
+  color: var(--text);
+}
+
+.sl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  margin-top: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--rule);
+}
+
+/* Icon-only, so Duplicate, Delete and the two moves fit one row at 300-340 px. */
+.sl .btn.sl-move {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+/* ---------- add menu ---------- */
+
+.sl-menu {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  left: var(--s-2);
+  right: var(--s-2);
+  display: flex;
+  flex-direction: column;
+  max-height: min(60vh, 420px);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--shade) 50%, transparent);
+  overflow: hidden;
+}
+
+.sl .sl-menu-search {
+  flex: 0 0 auto;
+  margin: var(--s-2);
+  width: auto;
+}
+
+.sl-menu-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--s-1) var(--s-2);
+}
+
+.sl-menu-group-title {
+  padding: var(--s-2) var(--s-2) var(--s-1);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.sl-menu-item {
+  display: grid;
+  width: 100%;
+  min-height: 32px;
+  padding: var(--s-1) var(--s-2);
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sl-menu-item:hover {
+  background: var(--ctl-hover);
+}
+
+.sl-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.sl-menu-hint {
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sl-menu-empty {
+  margin: 0;
+  padding: var(--s-2) var(--s-3) var(--s-3);
+  color: var(--muted);
+}
+
+/* ---------- empty states ---------- */
+
+.sl-empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-2);
+  padding: var(--s-5) var(--s-4);
+}
+
+.sl-empty p {
+  margin: 0;
+}
+
+.sl-empty-title {
+  font-size: var(--fs-4);
+  font-weight: 600;
+}
+
+.sl-empty-text {
+  color: var(--muted);
+}
+
+/* ---------- settings form ---------- */
+
+.sl-settings {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-3);
+  color: var(--text);
+  font: 400 var(--fs-2) / 1.4 var(--font);
+}
+
+.sl-settings [hidden] {
+  display: none !important;
+}
+
+.sl-settings input[type='text'] {
+  height: var(--h-ctl);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-ctl);
+  background: var(--input);
+  color: var(--input-text);
+}
+
+.sl-sgroup {
+  display: grid;
+  gap: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--rule-strong);
+}
+
+.sl-sgroup:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sl-sgroup-title {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
+
+.sl-settings .sl-input,
+.sl-settings .sl-select {
+  width: 100%;
+}
+
+.sl-extra {
+  display: contents;
+}
+
+.sl-multi {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+
+.sl-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r-ctl);
+}
+
+.sl-chip:has(input:checked) {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.sl-chip:has(input:checked) .sl-check-label {
+  color: var(--on-selected);
+}
+
+.sl-slots {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.sl-slot {
+  display: grid;
+  grid-template-columns: 16px 24px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.sl-slot-num {
+  color: var(--muted);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.sl-slot-img {
+  width: 24px;
+  height: 24px;
+}
+
+.sl-slot-img.is-blank {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sl-row,
+  .sl-ctl {
+    transition: none;
+  }
+}

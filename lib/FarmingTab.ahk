@@ -68,13 +68,14 @@
     FarmAdd(gui, s, "Text", "x70 y149 w560 h24", "Click a tool to open it.")
     tools := [["Auto Abilities", "auto_ability_preview.png", RunAutoAbTool],
         ["Auto Spin", "auto_spin_preview.png", RunAutoSpinTool],
-        ["Auto Consumables", "auto_open_consumable_preview.png", RunAutoConsumableTool]]
+        ["Auto Consumables", "auto_open_consumable_preview.png", RunAutoConsumableTool],
+        ["Auto Skip", "auto_skip_preview.png", RunAutoSkipTool]]
     for index, tool in tools {
-        x := 70 + (index-1)*190
-        image := FarmAdd(gui, s, "Picture", "x" x " y186 w180 h-1", A_ScriptDir "\Resources\Gui\v135_" tool[2])
+        x := 70 + (index-1)*144
+        image := FarmAdd(gui, s, "Picture", "x" x " y186 w128 h-1", A_ScriptDir "\Resources\Gui\v135_" tool[2])
         image.OnEvent("Click", tool[3])
         FarmRound(image.Hwnd)
-        label := FarmAdd(gui, s, "Text", "x" x " y376 w180 h26 Center 0x200", tool[1])
+        label := FarmAdd(gui, s, "Text", "x" x " y324 w128 h26 Center 0x200", tool[1])
         label.OnEvent("Click", tool[3])
     }
     FarmingPresetsBuild(gui)
@@ -151,7 +152,7 @@ FarmingCommit(section) {
 }
 
 FarmingFeedback(section, message := "") {
-    FarmAutosaveStatus[section].Text := TranslateText(message)
+    LocalizationSetText(FarmAutosaveStatus[section], message)
 }
 
 FarmingQueueShow(*) {
@@ -259,7 +260,7 @@ FarmingSave(section, *) {
             TimeScaleMode := LocalizationTimeScaleValue(f["speed"].Value)
             UseTimeScale := TimeScaleMode != "OFF"
             TimeScaleMultiplier := TimeScaleMode = "2x" ? 2 : TimeScaleMode = "1.5x" ? 1.5 : 1
-            TimeScaleModeCtrl.Choose(LocalizationTimeScaleIndex(TimeScaleMode))
+            TimeScaleSyncControls(TimeScaleMode)
             IniWrite(TimeScaleMode, SettingsFile, "Options", "TimeScaleMode")
         case "Goals":
             if !FarmInRange(f["goal"].Value, 1, 1000000000) {
@@ -285,12 +286,18 @@ FarmStyleControl(ctrl, farming := true) {
         AppearanceFont(ctrl, "cE2E4E7")
         if !(DllCall("GetWindowLongW", "Ptr", hwnd, "Int", -16, "UInt") & 0x4)
             ctrl.Opt("Center")
-        FarmDarkFrame(hwnd)
-        FarmRound(hwnd)
-        if farming {
-            ctrl.Opt("-E0x200 -Border")
-            SendMessage(0xD3, 3, 5 | (5 << 16), ctrl)
+        ; No border of its own: with the Edit frame, the rounded region (measured on the client area) left a light edge at the top/left.
+        ctrl.Opt("-E0x200 -Border")
+        single := !(DllCall("GetWindowLongW", "Ptr", hwnd, "Int", -16, "UInt") & 0x4)
+        if single {
+            static padProc := CallbackCreate(MacroEditPadProc, , 6)
+            DllCall("comctl32\SetWindowSubclass", "Ptr", hwnd, "Ptr", padProc, "UPtr", 4, "UPtr", 0, "Int")
         }
+        DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x27)
+        margin := farming ? 5 : 4
+        SendMessage(0xD3, 3, margin | (margin << 16), ctrl)
+        FarmDarkFrame(hwnd)
+        FarmRound(hwnd, 5, true)  ; region over the whole window: with a scroll bar the client area is narrower
     } else if ctrl.Type = "CheckBox" {
         FarmDarkFrame(hwnd, true)
     } else if ctrl.Type = "DDL" || ctrl.Type = "DropDownList" {
@@ -310,13 +317,70 @@ FarmStyleControl(ctrl, farming := true) {
         FarmRound(hwnd)
 }
 
-FarmRound(hwnd, radius := 5) {
-    if !DllCall("GetClientRect", "Ptr", hwnd, "Ptr", rect := Buffer(16))
+FarmRound(hwnd, radius := 5, windowRect := false) {
+    if !DllCall(windowRect ? "GetWindowRect" : "GetClientRect", "Ptr", hwnd, "Ptr", rect := Buffer(16))
         return
-    w := NumGet(rect, 8, "Int"), h := NumGet(rect, 12, "Int")
+    w := NumGet(rect, 8, "Int") - (windowRect ? NumGet(rect, 0, "Int") : 0)
+    h := NumGet(rect, 12, "Int") - (windowRect ? NumGet(rect, 4, "Int") : 0)
     r := DllCall("CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", w, "Int", h, "Int", Round(2 * radius * A_ScreenDPI / 96), "Int", Round(2 * radius * A_ScreenDPI / 96), "Ptr")
     if !DllCall("SetWindowRgn", "Ptr", hwnd, "Ptr", r, "Int", 1)
         DllCall("DeleteObject", "Ptr", r)
+}
+
+; Single-line Edit: the text sits at the top of the field. The client area is clipped to one line, centered
+; vertically, and the rest of the field (the strips above and below) is painted with the field color.
+MacroEditPadProc(hwnd, msg, wParam, lParam, id, data) {
+    if msg = 0x83 && wParam && !MacroClosing {  ; WM_NCCALCSIZE
+        result := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+        top := NumGet(lParam, 4, "Int"), bottom := NumGet(lParam, 12, "Int")
+        pad := (bottom - top - MacroEditLineHeight(hwnd)) // 2
+        if pad > 0 {
+            NumPut("Int", top + pad, lParam, 4)
+            NumPut("Int", bottom - pad, lParam, 12)
+        }
+        return result
+    }
+    if msg = 0x84 && !MacroClosing {  ; WM_NCHITTEST: the strip also belongs to the field
+        result := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+        return result = 0 || result = 18 ? 1 : result
+    }
+    if msg = 0x85 && !MacroClosing {  ; WM_NCPAINT
+        if DllCall("GetClientRect", "Ptr", hwnd, "Ptr", client := Buffer(16)) && DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", win := Buffer(16)) {
+            w := NumGet(win, 8, "Int") - NumGet(win, 0, "Int"), h := NumGet(win, 12, "Int") - NumGet(win, 4, "Int")
+            clientH := NumGet(client, 12, "Int")
+            dc := DllCall("GetWindowDC", "Ptr", hwnd, "Ptr")
+            pad := (h - clientH) // 2
+            DllCall("ExcludeClipRect", "Ptr", dc, "Int", 0, "Int", pad, "Int", w, "Int", pad + clientH)
+            DllCall("FillRect", "Ptr", dc, "Ptr", FarmFillRect(0, 0, w, h), "Ptr", MacroAppearance.Brush("input", "181818"))
+            DllCall("ReleaseDC", "Ptr", hwnd, "Ptr", dc)
+        }
+        return 0
+    }
+    return DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+}
+
+FarmFillRect(left, top, right, bottom) {
+    static rect := Buffer(16)
+    NumPut("Int", left, "Int", top, "Int", right, "Int", bottom, rect)
+    return rect
+}
+
+; Height in pixels of one line of text with the control's current font.
+MacroEditLineHeight(hwnd) {
+    ; If it cannot be measured, returns a huge height: the field is left unpadded instead of clipped.
+    dc := DllCall("GetDC", "Ptr", hwnd, "Ptr")
+    if !dc
+        return 9999
+    try {
+        font := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", 0x31, "Ptr", 0, "Ptr", 0, "Ptr")
+        old := DllCall("SelectObject", "Ptr", dc, "Ptr", font, "Ptr")
+        DllCall("GetTextMetricsW", "Ptr", dc, "Ptr", tm := Buffer(A_PtrSize = 8 ? 72 : 60, 0))
+        DllCall("SelectObject", "Ptr", dc, "Ptr", old)
+        height := NumGet(tm, 0, "Int")
+        return height > 0 ? height + 2 : 9999
+    } catch
+        return 9999
+    finally DllCall("ReleaseDC", "Ptr", hwnd, "Ptr", dc)
 }
 
 FarmFieldColor(dc, child, *) {
@@ -387,6 +451,7 @@ ApplyMacroDarkControls(gui) {
             FarmDarkFrame(hwnd, true)
         } else if ctrl.Type = "Hotkey" {
             ctrl.Opt("-Border -E0x200")
+            DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x27)
             FarmRound(hwnd)
             FarmStyle[hwnd] := {kind: "field"}
             AppearanceFont(ctrl, "cE2E4E7")

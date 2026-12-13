@@ -230,10 +230,10 @@
     "You are:": "Вы:",
     "Your screen resolution is not 1920x1080.\nThe recording system is highly recommended for 1920x1080. Do you want to continue?": "Разрешение вашего экрана отличается от 1920×1080.\nДля системы записи настоятельно рекомендуется разрешение 1920×1080. Продолжить?",
     "[SCREEN AND SYSTEM SETTINGS]\n\" .\n        \"- Screen Resolution: Works strictly in 1920x1080.\n\" .\n        \"- Windows Scale: Must be set to 100%.\n\" .\n        \"- Taskbar: Must be visible.\n\n\" .\n        \"[ROBLOX AND GAME SETTINGS]\n\" .\n        \"- UI Scale: Set to Large.\n\" .\n        \"- Screen Shake: Must be DISABLED.\n\" .\n        \"- Roblox Chat: Close the chat before starting the macro.\n\" .\n        \"- Set 'Prefer Vertical Upgrades' to Disabled.\n\" .\n        \"- Fonts: Do not use custom fonts.\n\n\" .\n        \"[COMMANDER ISSUES]\n\" .\n        \"- Auto Chain: Enter 'Commander1', 'Commander2', etc., when placing them.": "[НАСТРОЙКИ ЭКРАНА И СИСТЕМЫ]\n\" .\n        \"- Разрешение экрана: строго 1920×1080.\n\" .\n        \"- Масштаб Windows: должен быть 100%.\n\" .\n        \"- Панель задач: должна быть видна.\n\n\" .\n        \"[НАСТРОЙКИ ROBLOX И ИГРЫ]\n\" .\n        \"- Масштаб интерфейса (UI Scale): Large.\n\" .\n        \"- Тряска экрана (Screen Shake): должна быть ОТКЛЮЧЕНА.\n\" .\n        \"- Чат Roblox: закройте чат перед запуском макроса.\n\" .\n        \"- Установите для 'Prefer Vertical Upgrades' значение Disabled.\n\" .\n        \"- Шрифты: не используйте пользовательские шрифты.\n\n\" .\n        \"[ПРОБЛЕМЫ С COMMANDER]\n\" .\n        \"- Auto Chain: при размещении указывайте 'Commander1', 'Commander2' и т. д.",
-    "bottom:": "низ:",
-    "cancel:": "отмена:",
+    "Bottom:": "низ:",
+    "Cancel:": "отмена:",
     "r": "r",
     "seconds": "секунды",
-    "upgrade:": "улучшение:"
+    "Upgrade:": "улучшение:"
   }
 }

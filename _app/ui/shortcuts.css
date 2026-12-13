@@ -1,0 +1,121 @@
+/* Keyboard shortcuts dialog (shortcuts.js renders its body). Theme tokens only (styles.css :root), so it follows the macro's
+   theme in light and dark. The groups are ruled lists, not boxes; the keycap is the same one the ability keys panel uses,
+   smaller. The dialog scrolls inside, so in the smallest window of the Lab nothing is cut. */
+
+.dialog.shortcuts-dialog {
+  width: min(780px, 100%);
+  height: min(640px, 100%);
+}
+
+.sc-scroll {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s-4);
+}
+
+.sc-scroll:focus-visible {
+  outline: var(--ring) solid var(--focus);
+  outline-offset: -3px;
+  border-radius: 0 0 var(--r-panel) var(--r-panel);
+}
+
+/* Two columns when the dialog is wide enough for them, one in a small window. */
+.sc-groups {
+  columns: 2 320px;
+  column-gap: var(--s-5);
+}
+
+.sc-group {
+  break-inside: avoid;
+  margin: 0 0 var(--s-5);
+}
+
+.sc-group:last-child {
+  margin-bottom: 0;
+}
+
+.sc-title {
+  margin: 0 0 var(--s-1);
+  padding-bottom: var(--s-1);
+  border-bottom: 1px solid var(--rule-strong);
+  color: var(--text);
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
+
+.sc-note {
+  margin: var(--s-2) 0 0;
+  color: var(--muted);
+  font-size: var(--fs-1);
+  line-height: 1.5;
+}
+
+.sc-list {
+  margin: 0;
+}
+
+.sc-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 44%) minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: baseline;
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.sc-row:last-child {
+  border-bottom: 0;
+}
+
+.sc-keys {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.sc-plain {
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  line-height: 1.4;
+}
+
+.sc-combo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.sc-key {
+  box-sizing: border-box;
+  white-space: nowrap;
+  min-width: 24px;
+  padding: 1px 6px;
+  border: 1px solid var(--ctl-line);
+  border-bottom-width: 2px;
+  border-radius: var(--r-ctl);
+  background: var(--ctl);
+  color: var(--text);
+  font: 600 var(--fs-1) / 18px var(--mono);
+  text-align: center;
+}
+
+.sc-plus,
+.sc-or {
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.sc-action {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  line-height: 1.4;
+}
+
+.sc-default {
+  color: var(--muted);
+  white-space: nowrap;
+}

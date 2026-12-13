@@ -1,4 +1,4 @@
-# Ultimate Macro v1.3.3c
+# Ultimate Macro v1.4.3
 
 Ultimate Macro is a Windows automation tool for Tower Defense Simulator (TDS) on Roblox. It uses AutoHotkey v2, local input automation and image recognition to record and replay strategies.
 
@@ -6,7 +6,7 @@ Ultimate Macro is a Windows automation tool for Tower Defense Simulator (TDS) on
 
 ## Getting started
 
-1. Download the official [v1.3.3c release](https://github.com/UltimateMacro/Ultimate-Macro-New-Era/releases/tag/v1.3.3c).
+1. Download the latest release from the [Releases page](https://github.com/UltimateMacro/Ultimate-Macro-New-Era/releases).
 2. Extract the entire ZIP to a dedicated folder. Do not run scripts inside the ZIP.
 3. Open `Main.ahk` with 64-bit AutoHotkey v2. If AutoHotkey is not installed, run the bundled `submacros/AutoHotkey64.exe` with `Main.ahk` as its script argument, from the extracted folder.
 4. Follow the [setup guide](https://ultmacro.xyz/guide/) to configure the macro and Roblox before recording or running a strategy.
@@ -23,7 +23,7 @@ The website's remote Dashboard is currently paused. Check [system status](https:
 
 ## Updates and personal files
 
-Download new releases from the official website or this repository's Releases page. Extract each new release into a separate folder and retain your previous installation and custom strategies. The legacy update scripts are included as shipped; they are not the signed 1.4 updater and should not be used for in-place upgrades.
+Download new releases from the official website or this repository's Releases page. Extract each new release into a separate folder and retain your previous installation and custom strategies. The player package does not include the legacy update scripts. The source repository keeps them as shipped; they are not the signed 1.4 updater and must not be used for in-place upgrades.
 
 Settings and recordings are stored under `%APPDATA%\Ultimate_Macro`. Back up personal files before changing installations.
 

@@ -227,6 +227,21 @@ ApplySavedLoadout(name) {
     return true
 }
 
+; Short, stable hash (32-bit FNV-1a, 8 hex) of the full path in lowercase and with "\": tells apart two .strat files with the
+; same name in different folders without the backup depending on the time.
+PathShortHash(path) {
+    hash := 2166136261
+    for char in StrSplit(StrLower(StrReplace(path, "/", Chr(92))))
+        hash := ((hash ^ Ord(char)) * 16777619) & 0xFFFFFFFF
+    return Format("{:08x}", hash)
+}
+
+; Name of the backup made before fixing a coordinate: <name>.<path hash>.before-placement-fix.bak
+PlacementBackupName(strategyPath) {
+    SplitPath(StrReplace(strategyPath, "/", Chr(92)), &strategyName)
+    return strategyName "." PathShortHash(strategyPath) ".before-placement-fix.bak"
+}
+
 PersistPlacementCorrection(originalX, originalY, slotNumber, towerID, placedX, placedY) {
     global StateFile, StrategyWidth, StrategyHeight
     strategyPath := IniRead(StateFile, "State", "Strategy", "")
@@ -289,9 +304,13 @@ PersistPlacementCorrection(originalX, originalY, slotNumber, towerID, placedX, p
         }
 
         text := Join(lines, Chr(10))
-        backupPath := strategyPath "." A_NowUTC "-" A_TickCount ".before-placement-fix.bak"
+        ; One backup per strategy (name plus a short hash of its full path, so same-named files in different folders do
+        ; not share one), kept out of the strategy folder; each correction replaces the previous one.
+        backupDir := A_AppData "\Ultimate_Macro\Backups"
+        DirCreate(backupDir)
+        backupPath := backupDir "\" PlacementBackupName(strategyPath)
         tempPath := strategyPath ".placement-fix.tmp"
-        FileCopy(strategyPath, backupPath)
+        FileCopy(strategyPath, backupPath, 1)
         if FileExist(tempPath)
             FileDelete(tempPath)
         signatureFile := FileOpen(strategyPath, "r")
